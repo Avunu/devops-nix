@@ -4,7 +4,7 @@ description: What python-devops-nix exports, from the secrets toolkit to the Nix
 nav_title: Library
 order: 2
 tags: [reference, nix, lib]
-updated: 2026-11-23
+updated: 2026-12-02
 ---
 
 # Library reference
@@ -41,6 +41,7 @@ Conventions: [devguard](conventions.md#devguard).
 | Export | What it does |
 | --- | --- |
 | `lib.python.overrides { pkgs }`, `lib.python.packageOverrides { pkgs }` | One pyproject-nix overlay with the fixes for packages that need a system library (psycopg2, python-ldap, lxml, pycups, python-magic, pyvips, cairocffi), composed after uv2nix's; and the same fixes one by one. |
+| `lib.python.newerMacosWheels { pkgs, pypa, python, lockFile }` | A pyproject-nix overlay, composed after uv2nix's and before `overrides`: on a Mac, a locked package with no wheel nixpkgs' SDK (`darwinSdkVersion`) accepts but one for a newer macOS, on the same architecture and Python, is installed from that wheel rather than built from its sdist. pyproject-nix's own `selectWheels` with no macOS floor, over the lock's tags; anything else, and every other platform, as uv2nix built it. `pypa` is pyproject-nix's `lib.pypa`. |
 | `lib.python.rich { python, extraPackages ? ps: [ ] }` | A nixpkgs interpreter with rich, for a product's tooling. Its `.rich` is that rich, for a tool package to depend on. |
 | `lib.python.textual { python, extraPackages ? ps: [ ] }` | The same with textual, for the TUI: rich.nix's fixes made once in the package set, so textual, rich, markdown-it-py and mdit-py-plugins are one copy each. |
 | `lib.python.lockAudit { workspaceRoot, hasPackage, label, … }` | `{ missing, message, assertCurrent }`: a stale `uv.lock` reported as a sentence that names the member and the requirement. |

@@ -14,6 +14,13 @@ rec {
   # one, as { <package> = overlay; }.
   inherit (overrideSet) overrides packageOverrides;
 
+  # On a Mac, a locked package whose only macOS wheels need a newer macOS than
+  # nixpkgs' SDK installed from one of those, rather than from its sdist: a
+  # pyproject-nix overlay a product composes after uv2nix's, before `overrides`.
+  # newerMacosWheels { pkgs, pypa, python, lockFile }.
+  # lib/python/newer-macos-wheels.nix.
+  newerMacosWheels = import ./newer-macos-wheels.nix { inherit lib; };
+
   # A nixpkgs interpreter with rich (and `extraPackages`), for a product's own
   # tooling: rich { python, extraPackages ? ps: [ ] }. lib/python/rich.nix.
   rich = import ./rich.nix;
