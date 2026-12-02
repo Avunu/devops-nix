@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.0](https://github.com/Avunu/python-devops-nix/compare/v1.9.1...v1.10.0) (2026-12-02)
+
+
+### Features
+
+* **python:** add lib.python.newerMacosWheels for macOS-only-newer wheels ([#99](https://github.com/Avunu/python-devops-nix/issues/99)) ([8a462ba](https://github.com/Avunu/python-devops-nix/commit/8a462ba3b6cc105ca63ff3eca49db033b7ba5f42))
+
 ## [1.9.1](https://github.com/Avunu/python-devops-nix/compare/v1.9.0...v1.9.1) (2026-11-30)
 
 
