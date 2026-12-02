@@ -53,7 +53,7 @@ Both products pin a release's commit, with its version in the comment ([CI](conv
 
 ### Moving a product onto `release`
 
-A product whose input still reads `github:Avunu/python-devops-nix` follows `main`: its lock holds whatever commit it last took, but a `nix flake update` takes `main`'s head, release or not. Changing the URL alone makes Nix relock the input at `release`'s head, which can leave the lock on a different commit from the product's other pins of this repository (odoo-nix's `standards-core-pins` check refuses that). Relocking at the commit the lock already holds changes nothing but the lock's `original`:
+frappe-nix, odoo-nix and wordpress-nix still read `github:Avunu/python-devops-nix`, and a product whose input reads that follows `main`: its lock holds whatever commit it last took, but a `nix flake update` takes `main`'s head, release or not. Changing the URL alone makes Nix relock the input at `release`'s head, which can leave the lock on a different commit from the product's other pins of this repository (odoo-nix's `standards-core-pins` check refuses that). Relocking at the commit the lock already holds changes nothing but the lock's `original`:
 
 ```sh
 rev=$(jq -r '.nodes[.nodes.root.inputs["python-devops-nix"]].locked.rev' flake.lock)
@@ -65,7 +65,7 @@ The lock's `original` gains `"ref": "release"` and its `rev` stays. A later plai
 
 ## Rulesets
 
-GitHub enforces the two promises above: nothing but a fast-forward moves `release`, and a tag never moves. These rulesets match odoo-nix's. Only a repository administrator can create them. Create them after deleting the frozen `release-1`, because the branch ruleset forbids deleting it:
+Two rulesets make GitHub enforce the promises above: nothing but a fast-forward moves `release`, and a tag never moves. They match odoo-nix's. They do not exist yet: today the only ruleset protects `main`, and until they are created the promises rest on `release.yml`, whose fast-forward refuses anything but a fast-forward, and on nobody moving a tag by hand. Only a repository administrator can create them. Create them after deleting the frozen `release-1`, because the branch ruleset forbids deleting it:
 
 ```sh
 gh api -X DELETE repos/Avunu/python-devops-nix/git/refs/heads/release-1
