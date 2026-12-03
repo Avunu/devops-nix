@@ -594,7 +594,7 @@ class Sources:
                 "fetch",
                 "-q",
                 "--no-recurse-submodules",
-                "origin",
+                history_remote(Submodule(name=path, path=path), where) or "origin",
                 pin,
                 cwd=where,
                 timeout=PREFETCH_TIMEOUT,
@@ -706,18 +706,24 @@ class Sources:
         where they are; this only fetches. A fetch that fails leaves the clone
         shallow, so the next entry tries again."""
         filt = self.config.filter_for(sub.path)
-        refspec = (
-            f"+refs/heads/{sub.branch}:refs/remotes/origin/{sub.branch}"
-            if sub.branch
-            else ""
-        )
+        remote = history_remote(sub, sub.path)
+        if not remote:
+            say(f"{self.label}: {sub.path} has no remote with a URL to fetch from")
+            return False
+        named = not is_url(remote)
+        if not sub.branch:
+            refspec = ""
+        elif named:
+            refspec = f"+refs/heads/{sub.branch}:refs/remotes/{remote}/{sub.branch}"
+        else:
+            refspec = f"+refs/heads/{sub.branch}"
         fetch = git(
             "fetch",
             "-q",
             "--unshallow",
             f"--filter={filt}",
             "--no-recurse-submodules",
-            "origin",
+            remote,
             *([refspec] if refspec else []),
             cwd=sub.path,
             stdout=None,
@@ -725,13 +731,18 @@ class Sources:
         )
         if fetch.returncode:
             return False
-        if refspec:
-            specs = out(
-                "config", "--get-all", "remote.origin.fetch", cwd=sub.path
-            ).splitlines()
-            if refspec not in specs:
-                git("config", "--add", "remote.origin.fetch", refspec, cwd=sub.path)
-        git("config", "remote.origin.partialclonefilter", filt, cwd=sub.path)
+        if named:
+            if refspec:
+                specs = out(
+                    "config", "--get-all", f"remote.{remote}.fetch", cwd=sub.path
+                ).splitlines()
+                if refspec not in specs:
+                    git(
+                        "config", "--add", f"remote.{remote}.fetch", refspec,
+                        cwd=sub.path,
+                    )
+            git("config", f"remote.{remote}.promisor", "true", cwd=sub.path)
+            git("config", f"remote.{remote}.partialclonefilter", filt, cwd=sub.path)
         no_submodule_fetch(sub.path)
         return True
 
@@ -1305,6 +1316,24 @@ FETCH_FAILED = 2  # the branch could not be fetched
 def strip_url(url: str) -> str:
     """Two spellings of one GitHub URL usually differ by a trailing / or .git."""
     return url.removesuffix("/").removesuffix(".git")
+
+
+def is_url(remote: str) -> bool:
+    return "://" in remote or remote.startswith(("git@", "/"))
+
+
+def history_remote(sub: Submodule, cwd: str) -> str:
+    """Where a shallow clone's history comes from: `origin` when it has a URL
+    (a clone made here), else the remote carrying the .gitmodules URL, else any
+    remote with a URL, else the .gitmodules URL itself. Not `origin` blindly: a
+    clone made by hand or by another tool can have an `origin` with no URL and
+    its real remote under another name ("upstream"), and `git fetch origin`
+    then dies with "'origin' does not appear to be a git repository"."""
+    names = out("remote", cwd=cwd).split()
+    has_url = [n for n in names if out("config", "--get", f"remote.{n}.url", cwd=cwd)]
+    if "origin" in has_url:
+        return "origin"
+    return remote_for_url(sub.url, cwd) or (has_url[0] if has_url else "") or sub.url
 
 
 def remote_for_url(url: str, cwd: str) -> str | None:
