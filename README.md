@@ -7,6 +7,8 @@ Shared building blocks and conventions for Avunu's Nix packaging of Python appli
 -   [Library reference](docs/library.md): what the flake exports.
 -   [Releases](docs/releases.md): versions, breaking changes, and how the products follow a release.
 
+A product's flake should take this repository as `github:Avunu/python-devops-nix/release`. The `release` branch moves only when a release is tagged, and only by a fast-forward, so a lock update never picks up an unreleased commit of `main` ([Following a release](docs/releases.md#following-a-release)).
+
 ## Development
 
 ```sh
