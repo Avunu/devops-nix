@@ -4,7 +4,7 @@ description: How python-devops-nix is versioned and released, what a breaking ch
 nav_title: Releases
 order: 3
 tags: [releases, versioning, ci]
-updated: 2026-11-17
+updated: 2026-12-02
 ---
 
 # Releases
@@ -13,7 +13,7 @@ python-devops-nix is released with [release-please](https://github.com/googleapi
 
 ## How a release is cut
 
-`.github/workflows/release.yml` runs on every push to `main`. release-please keeps one release pull request open, `chore(main): release X.Y.Z`, which moves `version.txt`, `.release-please-manifest.json` and `CHANGELOG.md`, and standards-core's version in `standards/pyproject.toml` and `standards/standards_core/__init__.py` (release-please's extra files), so the distribution a product installs from a release's commit carries that release's version. Merging it tags `vX.Y.Z`, and `release.yml` fast-forwards the `release` branch to the tag, whatever its major. It never moves the branch any other way. The old `release-1` branch is frozen at its last release and will be deleted.
+`.github/workflows/release.yml` runs on every push to `main`. release-please keeps one release pull request open, `chore(main): release X.Y.Z`, which moves `version.txt`, `.release-please-manifest.json` and `CHANGELOG.md`, and standards-core's version in `standards/pyproject.toml` and `standards/standards_core/__init__.py` (release-please's extra files), so the distribution a product installs from a release's commit carries that release's version. Merging it tags `vX.Y.Z`, and `release.yml` fast-forwards the `release` branch to the tag, whatever its major. It never moves the branch any other way. The old `release-1` branch is frozen at its last release and will be deleted ([Rulesets](#rulesets)).
 
 The version comes from the commits merged since the last release:
 
@@ -51,6 +51,53 @@ A product pins a release, never a commit of `main`:
 
 Both products pin a release's commit, with its version in the comment ([CI](conventions.md#ci)).
 
+### Moving a product onto `release`
+
+frappe-nix, odoo-nix and wordpress-nix still read `github:Avunu/python-devops-nix`, and a product whose input reads that follows `main`: its lock holds whatever commit it last took, but a `nix flake update` takes `main`'s head, release or not. Changing the URL alone makes Nix relock the input at `release`'s head, which can leave the lock on a different commit from the product's other pins of this repository (odoo-nix's `standards-core-pins` check refuses that). Relocking at the commit the lock already holds changes nothing but the lock's `original`:
+
+```sh
+rev=$(jq -r '.nodes[.nodes.root.inputs["python-devops-nix"]].locked.rev' flake.lock)
+sed -i 's|"github:Avunu/python-devops-nix"|"github:Avunu/python-devops-nix/release"|' flake.nix
+nix flake lock --override-input python-devops-nix "github:Avunu/python-devops-nix/$rev"
+```
+
+The lock's `original` gains `"ref": "release"` and its `rev` stays. A later plain `nix flake lock` keeps it. The next release then reaches the product the usual way, through Dependabot or the product's own bump.
+
+## Rulesets
+
+Two rulesets make GitHub enforce the promises above: nothing but a fast-forward moves `release`, and a tag never moves. They match odoo-nix's. They do not exist yet: today the only ruleset protects `main`, and until they are created the promises rest on `release.yml`, whose fast-forward refuses anything but a fast-forward, and on nobody moving a tag by hand. Only a repository administrator can create them. Create them after deleting the frozen `release-1`, because the branch ruleset forbids deleting it:
+
+```sh
+gh api -X DELETE repos/Avunu/python-devops-nix/git/refs/heads/release-1
+
+gh api -X POST repos/Avunu/python-devops-nix/rulesets --input - <<'EOF'
+{
+  "name": "release-* (fast-forward only)",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "include": ["refs/heads/release", "refs/heads/release-*"],
+      "exclude": ["refs/heads/release-please--*"]
+    }
+  },
+  "rules": [{ "type": "deletion" }, { "type": "non_fast_forward" }]
+}
+EOF
+
+gh api -X POST repos/Avunu/python-devops-nix/rulesets --input - <<'EOF'
+{
+  "name": "v* tags",
+  "target": "tag",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
+  "rules": [{ "type": "deletion" }, { "type": "update" }, { "type": "non_fast_forward" }]
+}
+EOF
+```
+
+The branch ruleset excludes `release-please--*`, the release pull request's branch, which release-please force-pushes. It has no update rule: `release.yml`'s fast-forward job moves `release` with `GITHUB_TOKEN`, so no bypass actor is needed.
+
 ## Rollback
 
-Rollback is the product's: it pins a base revision. A product that needs to go back moves its pin to an earlier release, the flake input's lock or the `uses:` commit, and nothing here changes. Tags are not moved or deleted, and a bad release is fixed by the next one. No ruleset enforces this or the fast-forward-only `release` branch yet: the only ruleset protects `main`.
+Rollback is the product's: it pins a base revision. A product that needs to go back moves its pin to an earlier release, the flake input's lock or the `uses:` commit, and nothing here changes. Tags are not moved or deleted, and a bad release is fixed by the next one ([Rulesets](#rulesets)).

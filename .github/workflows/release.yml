@@ -96,7 +96,7 @@ jobs:
     runs-on: ${{ fromJSON('["self-hosted","nixos"]') }}
     timeout-minutes: 10
     permissions:
-      contents: write # move release
+      contents: write # move release (the release-* ruleset keeps it fast-forward only: docs/releases.md, Rulesets)
     steps:
       - name: Fast-forward release to the new tag, and check it
         env:
