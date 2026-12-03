@@ -738,7 +738,10 @@ class Sources:
                 ).splitlines()
                 if refspec not in specs:
                     git(
-                        "config", "--add", f"remote.{remote}.fetch", refspec,
+                        "config",
+                        "--add",
+                        f"remote.{remote}.fetch",
+                        refspec,
                         cwd=sub.path,
                     )
             git("config", f"remote.{remote}.promisor", "true", cwd=sub.path)
