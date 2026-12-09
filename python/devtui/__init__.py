@@ -8,7 +8,7 @@ The spec is devtui.spec's, written by the product at evaluation
 (lib.tui.script). `--only store` shows the store alone, without the tabs: a
 product's picker for what it adds (`odoo module add` with no arguments). The TUI is a front end: every change it makes is a command
 line of the product's own, shown before it runs. It needs a terminal on
-stdin and stdout, and says so otherwise.
+stdin and stdout, says so otherwise, and exits when that terminal goes away.
 
 Runs on lib.python.textual, isolated (-I): never in, or with, the
 application's environment.
@@ -18,8 +18,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
+import threading
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -77,4 +80,29 @@ def main(argv: Sequence[str], prog: str | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+    exit_when_gone(sys.stdin.fileno())
     return app.run() or 0
+
+
+def exit_when_gone(terminal: int, every: float = 1.0) -> None:
+    """End the process once `terminal` is gone, checked every `every` seconds.
+
+    A terminal closed without its SIGHUP reaching the TUI (the shell went
+    first) is hung up: every read returns nothing at once, and textual's input
+    thread spins on it at a full core for as long as the app runs. A hung-up
+    terminal is no longer a tty to isatty.
+
+    The check is a thread of its own, because textual's event loop can be
+    stuck by then: its writes go through a bounded queue, and the thread that
+    empties it dies on the hung-up terminal. The process ends at once, without
+    textual's shutdown, which only restores the terminal and writes through
+    that same queue. The TUI has nothing else to clean up: a command it runs
+    is in a session of its own (devtui.run).
+    """
+
+    def watch() -> None:
+        while os.isatty(terminal):
+            time.sleep(every)
+        os._exit(1)
+
+    threading.Thread(target=watch, name="devtui-terminal", daemon=True).start()
