@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.10.2](https://github.com/Avunu/python-devops-nix/compare/v1.10.1...v1.10.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **deps:** bump the github-actions group across 2 directories with 1 update ([#107](https://github.com/Avunu/python-devops-nix/issues/107)) ([a48850b](https://github.com/Avunu/python-devops-nix/commit/a48850bf1fcad7fff21b15fe4041f06ef84f86c6))
+* **tui:** exit when the terminal goes away, SIGHUP or not ([#109](https://github.com/Avunu/python-devops-nix/issues/109)) ([74ebc26](https://github.com/Avunu/python-devops-nix/commit/74ebc2665b65e14d14ab6b09dc56a58933a12645))
+
 ## [1.10.1](https://github.com/Avunu/python-devops-nix/compare/v1.10.0...v1.10.1) (2026-12-08)
 
 
