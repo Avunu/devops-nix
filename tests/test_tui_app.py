@@ -1,7 +1,8 @@
 """python/devtui's app, driven headless (textual's App.run_test): the tabs a
 spec gives, the stack against a fake process-compose, a command's form and
 the line it makes, the store's pick → confirm → run → follow-up, the spec's
-run-time values, and the TUI's own actions.
+run-time values, and the TUI's own actions. And the menu run in a real
+terminal (a pty), which it leaves when that terminal is closed.
 
 Run: python -I tests/test_tui_app.py <python/>   (lib.python.textual, with click)
 
@@ -13,6 +14,7 @@ import http.server
 import json
 import os
 import shutil
+import signal
 import socketserver
 import sys
 import tempfile
@@ -547,7 +549,11 @@ class TerminalGone(unittest.TestCase):
             )
             pid, fd = pty.fork()
             if pid == 0:
-                os.execv(PY, [PY, "-I", "-c", code])
+                try:
+                    os.execv(PY, [PY, "-I", "-c", code])
+                finally:
+                    os._exit(127)
+            status = None
             try:
                 drawn = b""
                 deadline = time.monotonic() + 30
@@ -559,19 +565,24 @@ class TerminalGone(unittest.TestCase):
                             break
                 self.assertIn(b"\x1b[?1049h", drawn, "the menu never drew")
                 os.close(fd)
+                fd = None
                 deadline = time.monotonic() + 10
-                while time.monotonic() < deadline:
-                    done, _ = os.waitpid(pid, os.WNOHANG)
+                while status is None and time.monotonic() < deadline:
+                    done, wstatus = os.waitpid(pid, os.WNOHANG)
                     if done:
-                        return
-                    time.sleep(0.2)
-                self.fail("the menu kept running after its terminal closed")
+                        status = wstatus
+                    else:
+                        time.sleep(0.2)
+                self.assertIsNotNone(
+                    status, "the menu kept running after its terminal closed"
+                )
+                self.assertEqual(os.waitstatus_to_exitcode(status), 1)
             finally:
-                try:
-                    os.kill(pid, 9)
+                if fd is not None:
+                    os.close(fd)
+                if status is None:  # not reaped: still ours to kill
+                    os.kill(pid, signal.SIGKILL)
                     os.waitpid(pid, 0)
-                except (ProcessLookupError, ChildProcessError):
-                    pass
 
 
 if __name__ == "__main__":

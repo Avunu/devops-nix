@@ -84,8 +84,8 @@ def main(argv: Sequence[str], prog: str | None = None) -> int:
     return app.run() or 0
 
 
-def exit_when_gone(terminal: int, every: float = 1.0) -> None:
-    """End the process once `terminal` is gone, checked every `every` seconds.
+def exit_when_gone(terminal: int) -> None:
+    """End the process once `terminal` is gone, checked every second.
 
     A terminal closed without its SIGHUP reaching the TUI (the shell went
     first) is hung up: every read returns nothing at once, and textual's input
@@ -96,13 +96,15 @@ def exit_when_gone(terminal: int, every: float = 1.0) -> None:
     stuck by then: its writes go through a bounded queue, and the thread that
     empties it dies on the hung-up terminal. The process ends at once, without
     textual's shutdown, which only restores the terminal and writes through
-    that same queue. The TUI has nothing else to clean up: a command it runs
-    is in a session of its own (devtui.run).
+    that same queue. The TUI has nothing else to clean up. A command it runs
+    in its log screen is in a session of its own (devtui.run) and goes on
+    until its next write fails, as it did when a SIGHUP ended the TUI; one it
+    runs interactively shares the terminal, and meets the hangup itself.
     """
 
     def watch() -> None:
         while os.isatty(terminal):
-            time.sleep(every)
+            time.sleep(1)
         os._exit(1)
 
     threading.Thread(target=watch, name="devtui-terminal", daemon=True).start()
