@@ -1,7 +1,8 @@
 """python/devtui's app, driven headless (textual's App.run_test): the tabs a
 spec gives, the stack against a fake process-compose, a command's form and
 the line it makes, the store's pick → confirm → run → follow-up, the spec's
-run-time values, and the TUI's own actions.
+run-time values, and the TUI's own actions. And the menu run in a real
+terminal (a pty), which it leaves when that terminal is closed.
 
 Run: python -I tests/test_tui_app.py <python/>   (lib.python.textual, with click)
 
@@ -13,6 +14,7 @@ import http.server
 import json
 import os
 import shutil
+import signal
 import socketserver
 import sys
 import tempfile
@@ -516,6 +518,71 @@ class AppTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(
                 "exited 3", str(app.screen.query_one("#run-status", Static).content)
             )
+
+
+class TerminalGone(unittest.TestCase):
+    """The menu in a real terminal exits when that terminal is closed, even
+    with no SIGHUP to end it: before, textual's input thread spun on the
+    hung-up terminal at a full core until someone killed it.
+
+    Ignoring SIGHUP stands in for the shell that went first, which left the
+    menu a hung-up terminal and no signal. The test stops reading once the menu
+    draws, so the menu's output can back up as well, as it can in a terminal
+    nobody reads."""
+
+    def test_exits_when_the_terminal_is_closed(self):
+        import pty
+        import select
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = Path(tmp) / "spec.json"
+            spec.write_text(
+                json.dumps({"product": "p", "cli": "p", "banner": {"title": "t"}})
+            )
+            # The SIGHUP a closing terminal sends is ignored, as when the
+            # shell between them went first.
+            code = (
+                "import signal, sys; signal.signal(signal.SIGHUP, signal.SIG_IGN);"
+                f"sys.path.insert(0, {sys.path[0]!r}); import devtui;"
+                f"sys.exit(devtui.main([{str(spec)!r}]))"
+            )
+            pid, fd = pty.fork()
+            if pid == 0:
+                try:
+                    os.execv(PY, [PY, "-I", "-c", code])
+                finally:
+                    os._exit(127)
+            status = None
+            try:
+                drawn = b""
+                deadline = time.monotonic() + 30
+                while b"\x1b[?1049h" not in drawn and time.monotonic() < deadline:
+                    if select.select([fd], [], [], 0.5)[0]:
+                        try:
+                            drawn += os.read(fd, 65536)
+                        except OSError:
+                            break
+                self.assertIn(b"\x1b[?1049h", drawn, "the menu never drew")
+                os.close(fd)
+                fd = None
+                deadline = time.monotonic() + 10
+                while status is None and time.monotonic() < deadline:
+                    done, wstatus = os.waitpid(pid, os.WNOHANG)
+                    if done:
+                        status = wstatus
+                    else:
+                        time.sleep(0.2)
+                self.assertIsNotNone(
+                    status, "the menu kept running after its terminal closed"
+                )
+                self.assertEqual(os.waitstatus_to_exitcode(status), 1)
+            finally:
+                if fd is not None:
+                    os.close(fd)
+                if status is None:  # not reaped: still ours to kill
+                    os.kill(pid, signal.SIGKILL)
+                    os.waitpid(pid, 0)
 
 
 if __name__ == "__main__":
