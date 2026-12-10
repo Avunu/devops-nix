@@ -90,6 +90,19 @@ class Detect(unittest.TestCase):
         self.assertIn("---", lock.read_text())
         self.assertEqual(node.pnpm_importers(lock), [".", "types"])
 
+    def test_pnpm_importers_in_double_quotes(self) -> None:
+        """A YAML formatter's double quotes read as pnpm's single ones."""
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "pnpm-lock.yaml"
+            lock.write_text(
+                'lockfileVersion: "9.0"\n\nimporters:\n  .:\n    dependencies: {}\n'
+                "  \"packages/a\":\n    dependencies: {}\n  'packages/b':\n"
+                "    dependencies: {}\n"
+            )
+            self.assertEqual(
+                node.pnpm_importers(lock), [".", "packages/a", "packages/b"]
+            )
+
 
 class Command(unittest.TestCase):
     def setUp(self) -> None:
