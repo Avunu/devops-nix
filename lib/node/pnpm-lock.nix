@@ -20,6 +20,14 @@
 { lib, label }:
 
 rec {
+  # A YAML scalar without its quotes, single or double.
+  unquote =
+    s:
+    let
+      m = builtins.match "'(.*)'|\"(.*)\"" s;
+    in
+    if m == null then s else lib.findFirst (x: x != null) s m;
+
   # The lock's lines, and the project document's: after the last `---` line,
   # or the whole file when there is none.
   lines = path: lib.splitString "\n" (builtins.readFile path);
@@ -36,12 +44,14 @@ rec {
   projectDocument =
     path: builtins.toFile "pnpm-lock.yaml" (lib.concatStringsSep "\n" (projectLines path));
 
-  # `lockfileVersion: '9.0'` → "9.0". pnpm 9 through 12 write 9.0.
+  # `lockfileVersion: '9.0'` → "9.0". pnpm 9 through 12 write 9.0, in single
+  # quotes; a YAML formatter (prettier) rewrites them as double quotes, which
+  # read the same.
   version =
     path:
     let
       m = lib.findFirst (x: x != null) null (
-        map (builtins.match "lockfileVersion: '?([0-9.]+)'?[ \t]*") (projectLines path)
+        map (builtins.match "lockfileVersion:[ \t]*['\"]?([0-9.]+)['\"]?[ \t]*") (projectLines path)
       );
     in
     if m == null then null else builtins.head m;
@@ -60,8 +70,9 @@ rec {
 
   # The keys under `importers:` in the project document, unquoted: "." for the
   # root and each workspace member's path relative to it ("frontend",
-  # "packages/a"). A two-space-indented `key:` line under an unindented
-  # `importers:` is an importer; everything deeper is its dependency block.
+  # "packages/a"), in either quotes. A two-space-indented `key:` line under an
+  # unindented `importers:` is an importer; everything deeper is its
+  # dependency block.
   importers =
     path:
     let
@@ -84,7 +95,7 @@ rec {
           else
             acc
             // {
-              keys = acc.keys ++ [ (lib.removeSuffix "'" (lib.removePrefix "'" (builtins.head m))) ];
+              keys = acc.keys ++ [ (unquote (builtins.head m)) ];
             };
     in
     (builtins.foldl' step {
