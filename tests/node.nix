@@ -176,6 +176,43 @@ let
       }
     ]
     [
+      "a pnpm lock a YAML formatter requoted reads the same"
+      {
+        version = "9.0";
+        importers = [
+          "."
+          "packages/a"
+        ];
+      }
+      (
+        let
+          requoted = builtins.toFile "pnpm-lock.yaml" ''
+            ---
+            lockfileVersion: "9.0"
+
+            importers:
+              .:
+                packageManagerDependencies:
+                  pnpm:
+                    specifier: ^12.9.0
+                    version: 12.9.0
+            ---
+            lockfileVersion: "9.0"
+
+            importers:
+              .:
+                dependencies: {}
+              "packages/a":
+                dependencies: {}
+          '';
+        in
+        {
+          version = pnpmLock.version requoted;
+          importers = pnpmLock.importers requoted;
+        }
+      )
+    ]
+    [
       "the registry is npm's without an .npmrc"
       "https://registry.npmjs.org"
       (pnpmLock.registryOf (fixtures + "/pnpm"))

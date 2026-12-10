@@ -177,6 +177,8 @@ def pnpm_project_lines(path: Path) -> list[str]:
 
 
 def pnpm_importers(path: Path) -> list[str]:
+    """The importers of the lock's project document, unquoted: pnpm writes
+    single quotes, and a YAML formatter (prettier) may rewrite them double."""
     keys: list[str] = []
     inside = False
     for line in pnpm_project_lines(path):
@@ -189,7 +191,10 @@ def pnpm_importers(path: Path) -> list[str]:
         else:
             m = re.fullmatch(r"  ([^ \t].*):[ \t]*", line)
             if m:
-                keys.append(m.group(1).removeprefix("'").removesuffix("'"))
+                key = m.group(1)
+                if len(key) > 1 and key[0] == key[-1] and key[0] in "'\"":
+                    key = key[1:-1]
+                keys.append(key)
     return keys
 
 
