@@ -227,18 +227,23 @@ A JavaScript target is a directory with a `package.json`: an Odoo addon, a Frapp
 -   **Convention:** the manager is chosen in this order:
     1.  `package.json`'s `packageManager` (Corepack's `pnpm@10.4.1+sha512…`);
     2.  its `devEngines.packageManager` (`{ name, version }`). pnpm 12 apps pin through this field, because yarn 1 refuses `packageManager`;
-    3.  the lockfile: `pnpm-lock.yaml` → pnpm, a v1 `yarn.lock` → yarn, `package-lock.json` or `npm-shrinkwrap.json` → npm.
+    3.  the lockfile: `pnpm-lock.yaml` → pnpm (also when a derived `yarn.lock` sits beside it), a v1 `yarn.lock` → yarn, `package-lock.json` or `npm-shrinkwrap.json` → npm.
 
     Each of these is an evaluation error that names the fix:
-    -   two lockfiles in one folder;
+    -   two lockfiles in one folder, unless they are a `pnpm-lock.yaml` and its derived `yarn.lock`;
     -   a declared manager the lockfile disagrees with;
     -   a yarn berry lock;
-    -   a bun lock.
+    -   a bun lock;
+    -   a `packageManager` that names pnpm, in a folder with a derived `yarn.lock`.
 
     Managers come from nixpkgs, never from Corepack or from pnpm's own version switch. The declared major picks `pnpm_<major>`, a missing major is an error, yarn 1 is `yarn`, and npm is the one node ships. Inside the sandbox, `pnpm_config_pm_on_fail=ignore` stops pnpm 11+ from downloading the version `devEngines` names. Without it, pnpm retries until the build times out.
--   **Adopted:** odoo-nix applies it to every addon and module repository with a `package.json` (`lib/node.nix`). frappe-nix applies it to every app with a `pnpm-lock.yaml`, and refuses one with a `yarn.lock` beside it. Its other apps stay on its yarn 1 path: the `node-locks/` fallback, and a leftover `package-lock.json` tolerated beside a `yarn.lock`.
--   **Status:** partial, until frappe-nix's yarn apps go through `lib.node.detect` as well. That makes two lockfiles in one app an error, so it is a breaking change for a bench that has them.
--   **Check:** the base's `lib-node` checks detection on every fixture, and that python/node.py agrees with `lib.node.detect` on all of them.
+
+    **Derived yarn.lock.** An app that also installs outside `lib.node`, on a bench that runs yarn 1, keeps a `yarn.lock` beside its `pnpm-lock.yaml`. Nobody edits that file. `pnpm-to-yarn convert` (`lib.node.pnpmToYarn`, python/pnpm_to_yarn.py) writes it from the pnpm lock, with lockgraph pinned in lib/node/lockgraph.nix, and puts `# derived-from: pnpm-lock.yaml sha256=<the pnpm lock's sha256>` on the line after the header. The conversion drops lockgraph's root entry and the peer suffixes yarn 1 cannot keep, so every transitive spec in the yarn.lock is an exact version. A gate checks the result against the pnpm lock and package.json: the same (name, version) pairs, every spec with its entry, no suffix left. A package whose peer variants depend on different things is refused, since one yarn entry keeps one set of dependencies. `pnpm-to-yarn check` passes only when the file is that conversion, byte for byte; `--verify-install` adds yarn 1's frozen install.
+
+    lib.node reads such a pair as the pnpm lock, and ignores `yarn.lock`, which is for installs outside it. A `yarn.lock` with no marker is an error: delete it, or run `pnpm-to-yarn convert`. One whose marker names an earlier pnpm lock is stale: run `pnpm-to-yarn convert`. A folder with a derived `yarn.lock` declares pnpm with `devEngines.packageManager`, never with `packageManager`, which yarn 1 refuses; the same folder with `packageManager` naming pnpm is an error.
+-   **Adopted:** odoo-nix applies it to every addon and module repository with a `package.json` (`lib/node.nix`). frappe-nix applies it to every app with a `pnpm-lock.yaml`, and refuses one with a `yarn.lock` beside it; it accepts a derived `yarn.lock` once it adopts this revision. Its other apps stay on its yarn 1 path: the `node-locks/` fallback, and a leftover `package-lock.json` tolerated beside a `yarn.lock`.
+-   **Status:** partial, until frappe-nix's yarn apps go through `lib.node.detect` as well. Two lockfiles in one folder stay an error except a derived pair, so it is a breaking change for a bench that has any other pair.
+-   **Check:** the base's `lib-node` checks detection on every fixture, and that python/node.py agrees with `lib.node.detect` on all of them. The base's `lib-pnpm-to-yarn` checks the conversion and the gate on a fixture, with the pinned lockgraph and on every preset interpreter, and runs the command once on it.
 
 ### Offline install
 

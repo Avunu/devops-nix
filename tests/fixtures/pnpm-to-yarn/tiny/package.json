@@ -1,0 +1,19 @@
+{
+  "name": "fixture-pnpm-to-yarn",
+  "version": "1.0.0",
+  "private": true,
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "^9"
+    }
+  },
+  "dependencies": {
+    "is-number": "7.0.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "semver": "7.6.3"
+  }
+}
