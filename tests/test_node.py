@@ -63,10 +63,30 @@ class Detect(unittest.TestCase):
             "berry": "pnpm import",
             "bun": "bun lock",
             "mismatch": "regenerate the lock with pnpm",
+            "pnpm-derived-unmarked": "run pnpm-to-yarn convert",
+            "pnpm-derived-crlf": "is not generated from it",
+            "pnpm-derived-stale": "yarn.lock is stale; run pnpm-to-yarn convert",
+            "pnpm-derived-packagemanager": "devEngines.packageManager",
         }.items():
             with self.subTest(fixture=name), self.assertRaises(node.Refused) as cm:
                 node.detect(FIXTURES / name, name)
             self.assertIn(words, str(cm.exception))
+
+    def test_a_derived_yarn_lock_installs_with_the_pnpm_lock(self) -> None:
+        """A yarn.lock whose marker names the pnpm lock's sha256 is the pnpm
+        lock's derivation: pnpm installs it, and yarn.lock is ignored."""
+        for name in ("pnpm-derived", "pnpm-derived-devengines"):
+            with self.subTest(fixture=name):
+                t = node.detect(FIXTURES / name, name)
+                self.assertEqual((t.manager, t.lock_name), ("pnpm", "pnpm-lock.yaml"))
+
+    def test_the_marker_reads_as_pnpm_to_yarn_writes_it(self) -> None:
+        import pnpm_to_yarn
+
+        text = f"# yarn lockfile v1\n{pnpm_to_yarn.marker_line('ab' * 32)}\n"
+        m = node.DERIVED_MARKER.search(text)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1), pnpm_to_yarn.marker_sha(text))
 
     def test_devengines_list_form_takes_the_first(self) -> None:
         d = node.declared_manager(

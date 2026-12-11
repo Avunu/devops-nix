@@ -13,6 +13,10 @@
 #      pnpm, a v1 yarn.lock is yarn, package-lock.json or npm-shrinkwrap.json
 #      is npm. Two lockfiles, a declared manager the lockfile disagrees with,
 #      a yarn berry lock and a bun lock are evaluation errors that name the fix.
+#      The one pair of lockfiles that is not an error is a pnpm-lock.yaml with
+#      a yarn.lock derived from it (its marker names the lock's sha256): the
+#      folder installs with the pnpm lock, and such a folder declares pnpm with
+#      devEngines, not packageManager (python/pnpm_to_yarn.py writes it).
 #   3. A package.json directory with no lockfile of its own is a workspace
 #      member of the nearest target above it whose lock lists it (pnpm: an
 #      `importers:` key; yarn and npm: matched by `workspaces`), installed
@@ -175,9 +179,34 @@ rec {
       let
         pj = lib.importJSON (src + "/package.json");
         present = lib.filter has (lib.attrNames lockfiles);
+        # The pnpm-lock.yaml and yarn.lock pair: the yarn.lock must carry the
+        # marker of the pnpm lock's current sha256 (python/pnpm_to_yarn.py),
+        # or the folder is refused with the fix. Read only for that pair.
+        dualLayout =
+          present == [
+            "pnpm-lock.yaml"
+            "yarn.lock"
+          ];
+        derivedProblem =
+          let
+            marker = lib.findFirst (m: m != null) null (
+              map (line: builtins.match "# derived-from: pnpm-lock\\.yaml sha256=([0-9a-f]{64})" line) (
+                lib.splitString "\n" (builtins.readFile (src + "/yarn.lock"))
+              )
+            );
+          in
+          if marker == null then
+            "${label}: ${key}/yarn.lock beside pnpm-lock.yaml is not generated from it; delete yarn.lock, or run pnpm-to-yarn convert"
+          else if builtins.head marker != builtins.hashFile "sha256" (src + "/pnpm-lock.yaml") then
+            "${label}: ${key}/yarn.lock is stale; run pnpm-to-yarn convert"
+          else
+            null;
+        derived = dualLayout && derivedProblem == null;
         lockName =
           if present == [ ] then
             null
+          else if dualLayout then
+            if derivedProblem == null then "pnpm-lock.yaml" else throw derivedProblem
           else if builtins.length present == 1 then
             builtins.head present
           else
@@ -200,6 +229,8 @@ rec {
             throw "${label}: ${key}'s package.json names ${declared.name} (${declared.via}); one of ${lib.concatStringsSep ", " managers} installs here"
           else if declared.name == "yarn" && declared.major != null && declared.major != "1" then
             throw "${label}: ${key}'s package.json names yarn ${declared.version} (${declared.via}), which is yarn berry; yarn 1, npm and pnpm install offline here"
+          else if derived && declared.name == "pnpm" && declared.via == "packageManager" then
+            throw "${label}: ${key}'s package.json names pnpm in packageManager, which yarn 1 refuses in a folder with a derived yarn.lock; declare pnpm with devEngines.packageManager instead"
           else if fromLock != null && fromLock != declared.name then
             throw "${label}: ${key}'s package.json names ${declared.name} (${declared.via}), but its lockfile is ${lockName}; regenerate the lock with ${declared.name}, or change ${declared.via}"
           else
@@ -623,6 +654,11 @@ rec {
 
   # python/node.py, for a product that imports it in-process.
   module = ../../python/node.py;
+
+  # lib.node.pnpmToYarn { pkgs }: the pnpm-to-yarn command, which writes a
+  # folder's yarn.lock from its pnpm-lock.yaml and checks that it still is that
+  # conversion (lib/node/pnpm-to-yarn.nix; docs/conventions.md, JavaScript).
+  pnpmToYarn = { pkgs }: import ./pnpm-to-yarn.nix { inherit lib pkgs; };
 
   # The shell's command: `<name> {list,install,build,watch} [KEY...]` over the
   # targets in a JSON file (`targets`: [ { key; path; } ], paths relative to

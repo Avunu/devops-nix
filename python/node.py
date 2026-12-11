@@ -20,7 +20,12 @@ fixtures: what the Nix build installs with is what the shell installs with.
 Package.json's `packageManager` (Corepack's "pnpm@10.4.1+sha512…"), else its
 `devEngines.packageManager`, else the lockfile names the manager. Two
 lockfiles, a declared manager the lockfile disagrees with, a yarn berry lock
-and a bun lock are refused with the fix, never guessed past.
+and a bun lock are refused with the fix, never guessed past. The one pair of
+lockfiles that is not refused is a pnpm-lock.yaml with a yarn.lock derived
+from it (python/pnpm_to_yarn.py writes it, and its marker names the pnpm
+lock's sha256): the folder installs with the pnpm lock, and yarn.lock is for
+installs outside here. Such a folder cannot declare pnpm in `packageManager`,
+which yarn 1 refuses; `devEngines.packageManager` says it instead.
 
 Why the shell needs this at all, when the Nix build installs offline: editors,
 linters and a bundler's watch mode read node_modules in the working tree, and
@@ -169,6 +174,30 @@ def is_yarn_v1(path: Path) -> bool:
         )
 
 
+#: python/pnpm_to_yarn.py's marker, read the same way (its marker_sha).
+DERIVED_MARKER = re.compile(
+    r"^# derived-from: pnpm-lock\.yaml sha256=([0-9a-f]{64})$", re.MULTILINE
+)
+
+
+def derived_problem(path: Path, key: str) -> str | None:
+    """None when path's yarn.lock is derived from its pnpm-lock.yaml (its
+    marker names the lock's current sha256), else why it is not."""
+    # Read as bytes, as lib.node reads it (builtins.readFile): a CRLF line keeps
+    # its CR, so the marker line does not match here either.
+    yarn = (path / "yarn.lock").read_bytes().decode("utf-8", errors="replace")
+    m = DERIVED_MARKER.search(yarn)
+    if m is None:
+        return (
+            f"{key}/yarn.lock beside pnpm-lock.yaml is not generated from it; "
+            "delete yarn.lock, or run pnpm-to-yarn convert"
+        )
+    sha = hashlib.sha256((path / "pnpm-lock.yaml").read_bytes()).hexdigest()
+    if m.group(1) != sha:
+        return f"{key}/yarn.lock is stale; run pnpm-to-yarn convert"
+    return None
+
+
 def pnpm_project_lines(path: Path) -> list[str]:
     """The lock's last YAML document: pnpm 11+ puts an env document first."""
     lines = path.read_text(encoding="utf-8").split("\n")
@@ -241,6 +270,13 @@ def detect(src: str | os.PathLike[str], key: str | None = None) -> Target | None
         return None
     pj = json.loads((path / "package.json").read_text(encoding="utf-8"))
     present = sorted(name for name in LOCKFILES if (path / name).is_file())
+    # A yarn.lock beside the pnpm lock is the pnpm lock's derivation, or refused.
+    derived = present == ["pnpm-lock.yaml", "yarn.lock"]
+    if derived:
+        problem = derived_problem(path, key)
+        if problem is not None:
+            raise Refused(problem)
+        present = ["pnpm-lock.yaml"]
     if len(present) > 1:
         raise Refused(
             f"{key} has {' and '.join(present)}; one folder installs with one "
@@ -272,6 +308,12 @@ def detect(src: str | os.PathLike[str], key: str | None = None) -> Target | None
         raise Refused(
             f"{key}'s package.json names yarn {declared.version} ({declared.via}), "
             "which is yarn berry; yarn 1, npm and pnpm install offline here"
+        )
+    elif derived and declared.name == "pnpm" and declared.via == "packageManager":
+        raise Refused(
+            f"{key}'s package.json names pnpm in packageManager, which yarn 1 "
+            "refuses in a folder with a derived yarn.lock; declare pnpm with "
+            "devEngines.packageManager instead"
         )
     elif from_lock is not None and from_lock != declared.name:
         raise Refused(
