@@ -1916,16 +1916,16 @@ check = { pkgs, interpreters ? pythonLib.defaultInterpreters }:  # the core suit
 ### 10.3 How products depend on the core
 
 - **pip.** The product declares
-  `"standards-core @ git+https://github.com/<owner>/python-devops-nix@<sha>#subdirectory=standards"` in
+  `"standards-core @ git+https://github.com/<owner>/devops-nix@<sha>#subdirectory=standards"` in
   `[project].dependencies`. uv and flit accept the URL dependency inside a URL-installed product (A4). In
   development, a path source (`[tool.uv.sources] standards-core = { path = "…/standards", editable = true }`) is
   used until push (plan execution mechanics).
-- **Nix.** The product package lists `base.lib.standards.package { inherit pkgs python; rev = inputs.python-devops-nix.rev; }`
+- **Nix.** The product package lists `base.lib.standards.package { inherit pkgs python; rev = inputs.devops-nix.rev; }`
   in `dependencies`.
 - **Pins check.** The product adds `lib.standards.pins` as a `standards-core-pins` check: the lock node, the URL and
   the action `@sha` must be equal.
 - **Reachability.** "Reachable from main or a `v*` tag" needs the network, so it is the same module with
-  `--reachable https://github.com/<owner>/python-devops-nix` in the product's CI (a `git fetch` plus
+  `--reachable https://github.com/<owner>/devops-nix` in the product's CI (a `git fetch` plus
   `git merge-base --is-ancestor`), not a sandboxed check.
 - **Moving pins.** The product's `bump-base` rewrites all three, plus the dev `uv.lock`.
 
@@ -2055,7 +2055,7 @@ Every test is a `unittest.TestCase` collected by pytest. The rewrite rules:
 
 **Frappe parity harness** (`devops-nix/parity/frappe/`, outside `standards/` so the neutrality grep does not
 see it). A script, not a flake check (devops-nix has no frappe-nix input, and must not: frappe-nix locks
-python-devops-nix). Given a frappe-nix checkout path, it builds the stub product with Frappe string values
+devops-nix). Given a frappe-nix checkout path, it builds the stub product with Frappe string values
 (identity, markers, help texts, first-opt-in message, `url_placeholders`, `ci.arg_aliases`) and compares, on a
 fixture app, against frappe-nix-tools' own output: `sync --format json` (key order), header lines, `profile show
 --format json` (cfg key order), the first-opt-in refusal text, `repo-policy` renderings and `--help`. It runs
