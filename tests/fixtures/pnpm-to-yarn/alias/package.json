@@ -1,0 +1,8 @@
+{
+  "name": "fixture-pnpm-to-yarn-alias",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@isaacs/cliui": "8.0.2"
+  }
+}

@@ -83,6 +83,15 @@ let
     npm = row "npm" "package-lock.json" true true [ ] null;
     old-major = row "pnpm" "pnpm-lock.yaml" false true [ ] "7";
     pnpm = row "pnpm" "pnpm-lock.yaml" true true [ ] null;
+    # A yarn.lock beside the pnpm lock: derived (its marker is the lock's
+    # sha256) or refused. A packageManager naming pnpm is refused with it, and
+    # so is a yarn.lock with CRLF line endings (its marker line keeps the CR).
+    pnpm-derived = row "pnpm" "pnpm-lock.yaml" true true [ ] null;
+    pnpm-derived-crlf = "error";
+    pnpm-derived-devengines = row "pnpm" "pnpm-lock.yaml" true true [ ] "9";
+    pnpm-derived-packagemanager = "error";
+    pnpm-derived-stale = "error";
+    pnpm-derived-unmarked = "error";
     pnpm-workspace = row "pnpm" "pnpm-lock.yaml" true true [ "types" ] "12";
     yarn = row "yarn" "yarn.lock" true true [ ] null;
     yarn-workspace =
