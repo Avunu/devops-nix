@@ -132,7 +132,7 @@ rec {
     let
       checks = (import ./checks { inherit lib; }).mk {
         inherit pkgs;
-        product = "python-devops-nix";
+        product = "devops-nix";
       };
       run =
         attr:

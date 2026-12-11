@@ -821,7 +821,7 @@ The pieces in the NixOS modules ([library](library.md#production)), adopted in f
 
 ## Standards
 
-The app standards tools: what a product's `<cli>` (`frappe-nix`, `odoo-nix`) does over the repositories built on it, from managed files to CI and the fleet. standards-core (`standards/`, [Library: Standards](library.md#standards)) is their shared engine, and its design contract is [standards/DESIGN.md](https://github.com/Avunu/python-devops-nix/blob/main/standards/DESIGN.md). Below, `<P>` is the product's `Identity.env_prefix`, which the [tool-owned variables](#tool-owned-variables) rule makes `FRAPPE_NIX` and `ODOO_NIX`.
+The app standards tools: what a product's `<cli>` (`frappe-nix`, `odoo-nix`) does over the repositories built on it, from managed files to CI and the fleet. standards-core (`standards/`, [Library: Standards](library.md#standards)) is their shared engine, and its design contract is [standards/DESIGN.md](https://github.com/Avunu/devops-nix/blob/main/standards/DESIGN.md). Below, `<P>` is the product's `Identity.env_prefix`, which the [tool-owned variables](#tool-owned-variables) rule makes `FRAPPE_NIX` and `ODOO_NIX`.
 
 ### Exit codes
 

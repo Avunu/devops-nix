@@ -1,6 +1,6 @@
 ---
 title: Library reference
-description: What python-devops-nix exports, from the secrets toolkit to the NixOS pieces, standards-core and the reusable workflow, and the rules everything in it follows.
+description: What devops-nix exports, from the secrets toolkit to the NixOS pieces, standards-core and the reusable workflow, and the rules everything in it follows.
 nav_title: Library
 order: 2
 tags: [reference, nix, lib]
@@ -142,7 +142,7 @@ Conventions: [Tests](conventions.md#tests), [Repository files](conventions.md#re
 
 ## Standards
 
-standards-core (`standards/`, import `standards_core`) is the engine a product builds its standards tools on: managed files and their sync, profiles, the CI steps, policy and the fleet tools ([standards/DESIGN.md](https://github.com/Avunu/python-devops-nix/blob/main/standards/DESIGN.md)). The product supplies everything framework-specific through one `Product` object and owns the command line (`standards_core.cli.main(PRODUCT)`). It names no product: the `lib-standards-neutral` check greps for it.
+standards-core (`standards/`, import `standards_core`) is the engine a product builds its standards tools on: managed files and their sync, profiles, the CI steps, policy and the fleet tools ([standards/DESIGN.md](https://github.com/Avunu/devops-nix/blob/main/standards/DESIGN.md)). The product supplies everything framework-specific through one `Product` object and owns the command line (`standards_core.cli.main(PRODUCT)`). It names no product: the `lib-standards-neutral` check greps for it.
 
 | Export | What it does |
 | --- | --- |

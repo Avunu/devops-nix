@@ -10,7 +10,7 @@ let
   checksLib = import ../checks { inherit lib; };
 
   modules = builtins.path {
-    name = "python-devops-nix-migrate";
+    name = "devops-nix-migrate";
     path = ../../python;
     filter =
       path: _type:
@@ -228,7 +228,7 @@ rec {
   check =
     {
       pkgs,
-      product ? "python-devops-nix",
+      product ? "devops-nix",
       name ? "migrate",
       interpreters ? pythonLib.defaultInterpreters,
     }:
