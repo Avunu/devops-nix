@@ -122,7 +122,7 @@ runs:
   using: composite
   steps:
     - if: inputs.hardened != 'true'
-      uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
         # Saving the cache uploads it; from a self-hosted runner that is slow and outlasts
         # the job, so only hosted runners save it.
@@ -152,7 +152,7 @@ runs:
     # cache, so install.sh checks the binary too (UV_SHA256, the `uv` in that asset).
     - if: inputs.hardened == 'true'
       id: uv
-      uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
         version: "0.13.6"
         checksum: f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645
