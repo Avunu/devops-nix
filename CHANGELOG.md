@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.11.0](https://github.com/Avunu/devops-nix/compare/v1.10.2...v1.11.0) (2026-12-12)
+
+
+### Features
+
+* **node:** derive a yarn.lock from a pnpm lock for non-frappe-nix benches ([#113](https://github.com/Avunu/devops-nix/issues/113)) ([f29cc65](https://github.com/Avunu/devops-nix/commit/f29cc651554e0bfd2ce891ff1f0a6bc5f7921f98))
+
+
+### Bug Fixes
+
+* **deps:** bump the github-actions group across 2 directories with 1 update ([#110](https://github.com/Avunu/devops-nix/issues/110)) ([4281c7c](https://github.com/Avunu/devops-nix/commit/4281c7ce05ce09b9515cb529aa8276f1b3b8b0e8))
+* **node:** read a pnpm lock whose quotes a YAML formatter rewrote ([#111](https://github.com/Avunu/devops-nix/issues/111)) ([c3e53eb](https://github.com/Avunu/devops-nix/commit/c3e53ebf75c07455e392e914cb2f600f9e6d3ab7))
+
 ## [1.10.2](https://github.com/Avunu/python-devops-nix/compare/v1.10.1...v1.10.2) (2026-12-09)
 
 
