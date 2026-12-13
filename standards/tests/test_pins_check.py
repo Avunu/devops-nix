@@ -111,9 +111,7 @@ class TestAgreement(PinsCase):
         )
         code, out, _ = self.run_main()
         self.assertEqual(code, 0)
-        self.assertIn(
-            f"devops-nix {REV}: flake.lock, 1 standards-core URL(s)", out
-        )
+        self.assertIn(f"devops-nix {REV}: flake.lock, 1 standards-core URL(s)", out)
         self.assertIn("2 .github reference(s) agree", out)
 
     def test_owner_case_is_ignored(self):
