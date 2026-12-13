@@ -145,19 +145,19 @@ class TestCoreRevision(CheckoutCase):
     def lock_base(self, rev: str | None) -> None:
         lock = json.loads(self.read("flake.lock"))
         if rev is not None:
-            lock["nodes"]["stub-nix"]["inputs"] = {"python-devops-nix": "pdn"}
+            lock["nodes"]["stub-nix"]["inputs"] = {"devops-nix": "pdn"}
             lock["nodes"]["pdn"] = {
                 "locked": {
                     "type": "github",
                     "owner": "example",
-                    "repo": "python-devops-nix",
+                    "repo": "devops-nix",
                     "rev": rev,
                     "narHash": "sha256-x",
                 },
                 "original": {
                     "type": "github",
                     "owner": "example",
-                    "repo": "python-devops-nix",
+                    "repo": "devops-nix",
                 },
             }
         self.write("flake.lock", json.dumps(lock))
@@ -174,7 +174,7 @@ class TestCoreRevision(CheckoutCase):
         self.assertEqual(code, 3, out)
         self.assertIn(
             f"flake.lock (skew): version skew: standards-core {'b' * 12} is not the"
-            f" python-devops-nix {'c' * 12} that stub-nix locks",
+            f" devops-nix {'c' * 12} that stub-nix locks",
             out,
         )
         with mock.patch.dict(os.environ, ALLOW):
@@ -261,7 +261,7 @@ class TestRevision(CheckoutCase):
     def test_a_git_install(self):
         sha = "1234567890" * 4
         direct = {
-            "url": "https://github.com/example/python-devops-nix",
+            "url": "https://github.com/example/devops-nix",
             "vcs_info": {"vcs": "git", "commit_id": sha},
             "subdirectory": "standards",
         }
@@ -302,7 +302,7 @@ class TestAllowSkew(CheckoutCase):
         self.synced()
         self.write(".github/workflows/release.yml", caller("e" * 40))
         lock = json.loads(self.read("flake.lock"))
-        lock["nodes"]["stub-nix"]["inputs"] = {"python-devops-nix": "pdn"}
+        lock["nodes"]["stub-nix"]["inputs"] = {"devops-nix": "pdn"}
         lock["nodes"]["pdn"] = {"locked": {"type": "github", "rev": "c" * 40}}
         self.write("flake.lock", json.dumps(lock))
         self.commit()

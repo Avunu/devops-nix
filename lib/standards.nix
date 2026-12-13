@@ -11,7 +11,7 @@
 #       `python -m standards_core.testing.conformance <module>` with the
 #       product's Python `package` installed: module is the product object,
 #       "kit_nix_tools.product:PRODUCT". Any problem fails it.
-#   pins { pkgs, src, product, owner, input ? "python-devops-nix", pyprojects ? [ ] }
+#   pins { pkgs, src, product, owner, input ? "devops-nix", pyprojects ? [ ] }
 #       the product's `standards-core-pins` check: `src`'s flake.lock locks the root
 #       input `input` at the commit its tools' pyproject.toml names in
 #       `standards-core @ git+https://github.com/<owner>/<input>@<sha>#subdirectory=standards`
@@ -98,7 +98,7 @@ rec {
       src,
       product,
       owner,
-      input ? "python-devops-nix",
+      input ? "devops-nix",
       pyprojects ? [ ],
     }:
     let

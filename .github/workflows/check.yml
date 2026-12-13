@@ -100,16 +100,16 @@ jobs:
           use-flakehub: false
 
       # The product's default branch, locked to one revision so evaluation and build see the
-      # same tree. It has adopted this flake once its root takes a `python-devops-nix` input.
+      # same tree. It has adopted this flake once its root takes a `devops-nix` input.
       - name: Resolve ${{ matrix.product }}
         id: product
         run: |
           meta=$(nix flake metadata "github:Avunu/$PRODUCT" --refresh --json)
           rev=$(jq -r '.locked.rev' <<<"$meta")
-          adopted=$(jq '.locks.nodes[.locks.root].inputs // {} | has("python-devops-nix")' <<<"$meta")
+          adopted=$(jq '.locks.nodes[.locks.root].inputs // {} | has("devops-nix")' <<<"$meta")
           echo "ref=github:Avunu/$PRODUCT/$rev" >> "$GITHUB_OUTPUT"
           echo "adopted=$adopted" >> "$GITHUB_OUTPUT"
-          echo "$PRODUCT at $rev; takes python-devops-nix as an input: $adopted"
+          echo "$PRODUCT at $rev; takes devops-nix as an input: $adopted"
 
       # Before adoption there is nothing of this pull request in the product to test, and
       # its own CI already builds its checks unmodified.
@@ -117,7 +117,7 @@ jobs:
         if: steps.product.outputs.adopted != 'true'
         run: >-
           echo "::notice title=downstream ${PRODUCT} skipped::${PRODUCT} does not take
-          python-devops-nix as a flake input yet, so its checks cannot exercise this pull
+          devops-nix as a flake input yet, so its checks cannot exercise this pull
           request. This job builds them, with the input overridden to this head, once it does."
 
       - name: Build ${{ matrix.product }}'s checks against this head
@@ -126,7 +126,7 @@ jobs:
         env:
           REF: ${{ steps.product.outputs.ref }}
         run: |
-          override=(--override-input python-devops-nix "$GITHUB_WORKSPACE")
+          override=(--override-input devops-nix "$GITHUB_WORKSPACE")
           names_json=$(nix eval --json "$REF#checks.x86_64-linux" \
             --apply builtins.attrNames "${override[@]}")
           mapfile -t names < <(jq -r '.[]' <<<"$names_json")

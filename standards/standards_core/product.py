@@ -190,7 +190,7 @@ class Engine:
     version_file: str = "version.txt"
     tool_python: str = "3.12"  # `uv tool run --python` for audit's pinned tool runs
     # the engine's input that locks this core (§9.4)
-    base_input: str = "python-devops-nix"
+    base_input: str = "devops-nix"
 
 
 @dataclass(frozen=True)
