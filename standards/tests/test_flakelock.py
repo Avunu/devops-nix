@@ -42,13 +42,13 @@ LOCK: dict[str, Any] = {
                 "registry": "registry",
                 "nixpkgs": "nixpkgs",
                 "flake-parts": "flake-parts",
-                "python-devops-nix": "base",
+                "devops-nix": "base",
             },
         },
         "registry": github("example", "registry", "2" * 40),
         "nixpkgs": github("NixOS", "nixpkgs", "n" * 40),
         "flake-parts": {"locked": {"type": "path", "path": "/x"}},
-        "base": github("example", "python-devops-nix", "b" * 40),
+        "base": github("example", "devops-nix", "b" * 40),
     },
 }
 

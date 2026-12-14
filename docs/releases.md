@@ -53,12 +53,12 @@ Both products pin a release's commit, with its version in the comment ([CI](conv
 
 ### Moving a product onto `release`
 
-frappe-nix, odoo-nix and wordpress-nix still read `github:Avunu/python-devops-nix`, and a product whose input reads that follows `main`: its lock holds whatever commit it last took, but a `nix flake update` takes `main`'s head, release or not. Changing the URL alone makes Nix relock the input at `release`'s head, which can leave the lock on a different commit from the product's other pins of this repository (odoo-nix's `standards-core-pins` check refuses that). Relocking at the commit the lock already holds changes nothing but the lock's `original`:
+A product whose input reads `github:Avunu/devops-nix` with no ref follows `main` (the repo was `python-devops-nix` before the rename, and GitHub redirects the old URL): its lock holds whatever commit it last took, but a `nix flake update` takes `main`'s head, release or not. Changing the URL alone makes Nix relock the input at `release`'s head, which can leave the lock on a different commit from the product's other pins of this repository (odoo-nix's `standards-core-pins` check refuses that). Relocking at the commit the lock already holds changes nothing but the lock's `original`. The commands assume the input is named `devops-nix`; a product that still names it `python-devops-nix` uses that name in them:
 
 ```sh
-rev=$(jq -r '.nodes[.nodes.root.inputs["python-devops-nix"]].locked.rev' flake.lock)
-sed -i 's|"github:Avunu/python-devops-nix"|"github:Avunu/python-devops-nix/release"|' flake.nix
-nix flake lock --override-input python-devops-nix "github:Avunu/python-devops-nix/$rev"
+rev=$(jq -r '.nodes[.nodes.root.inputs["devops-nix"]].locked.rev' flake.lock)
+sed -i 's|"github:Avunu/devops-nix"|"github:Avunu/devops-nix/release"|' flake.nix
+nix flake lock --override-input devops-nix "github:Avunu/devops-nix/$rev"
 ```
 
 The lock's `original` gains `"ref": "release"` and its `rev` stays. A later plain `nix flake lock` keeps it. The next release then reaches the product the usual way, through Dependabot or the product's own bump.

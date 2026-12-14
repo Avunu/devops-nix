@@ -22,16 +22,16 @@ def lock(rev: str = REV, *, owner: str = OWNER, kind: str = "github") -> dict:
         "locked": {
             "type": kind,
             "owner": owner,
-            "repo": "python-devops-nix",
+            "repo": "devops-nix",
             "rev": rev,
             "narHash": "sha256-x",
         },
-        "original": {"type": kind, "owner": owner, "repo": "python-devops-nix"},
+        "original": {"type": kind, "owner": owner, "repo": "devops-nix"},
     }
     return {
         "nodes": {
-            "python-devops-nix": node,
-            "root": {"inputs": {"python-devops-nix": "python-devops-nix"}},
+            "devops-nix": node,
+            "root": {"inputs": {"devops-nix": "devops-nix"}},
         },
         "root": "root",
         "version": 7,
@@ -40,7 +40,7 @@ def lock(rev: str = REV, *, owner: str = OWNER, kind: str = "github") -> dict:
 
 def pyproject(url_rev: str = REV, *, owner: str = OWNER, extra: str = "") -> str:
     url = (
-        f"git+https://github.com/{owner}/python-devops-nix@{url_rev}"
+        f"git+https://github.com/{owner}/devops-nix@{url_rev}"
         f"#subdirectory=standards{extra}"
     )
     return (
@@ -57,12 +57,12 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      # {owner}/python-devops-nix/.github/actions/standards-install@main is a comment
-      - uses: {owner}/python-devops-nix/.github/actions/standards-install@{rev} # v1.3.0
+      # {owner}/devops-nix/.github/actions/standards-install@main is a comment
+      - uses: {owner}/devops-nix/.github/actions/standards-install@{rev} # v1.3.0
         with:
           cli: kit-nix
   deps:
-    uses: {owner}/python-devops-nix/.github/workflows/dependabot-auto-merge.yml@{rev2} # v1.3.0
+    uses: {owner}/devops-nix/.github/workflows/dependabot-auto-merge.yml@{rev2} # v1.3.0
 """
 
 
@@ -111,9 +111,7 @@ class TestAgreement(PinsCase):
         )
         code, out, _ = self.run_main()
         self.assertEqual(code, 0)
-        self.assertIn(
-            f"python-devops-nix {REV}: flake.lock, 1 standards-core URL(s)", out
-        )
+        self.assertIn(f"devops-nix {REV}: flake.lock, 1 standards-core URL(s)", out)
         self.assertIn("2 .github reference(s) agree", out)
 
     def test_owner_case_is_ignored(self):
@@ -130,7 +128,7 @@ class TestAgreement(PinsCase):
         self.assertEqual(pins.check(self.root, OWNER).problems, [])
 
     def test_optional_dependencies_count(self):
-        url = f"git+https://github.com/{OWNER}/python-devops-nix@{REV}#subdirectory=standards"
+        url = f"git+https://github.com/{OWNER}/devops-nix@{REV}#subdirectory=standards"
         self.write(
             project=(
                 '[project]\nname = "x"\nversion = "1"\ndependencies = []\n'
@@ -156,21 +154,21 @@ class TestAgreement(PinsCase):
             [
                 (
                     f"tools/pyproject.toml: pins {OTHER[:12]}, but flake.lock locks"
-                    f" python-devops-nix {REV[:12]}"
+                    f" devops-nix {REV[:12]}"
                 )
             ],
         )
 
     def test_other_input_and_repository_names(self):
         doc = lock()
-        doc["nodes"]["base"] = doc["nodes"].pop("python-devops-nix")
+        doc["nodes"]["base"] = doc["nodes"].pop("devops-nix")
         doc["nodes"]["base"]["locked"]["repo"] = "base-kit"
         doc["nodes"]["root"]["inputs"] = {"base": "base"}
         self.write(
             lock_doc=doc,
-            project=pyproject().replace("python-devops-nix", "base-kit"),
+            project=pyproject().replace("devops-nix", "base-kit"),
             workflow=WORKFLOW.format(owner=OWNER, rev=REV, rev2=REV).replace(
-                "python-devops-nix", "base-kit"
+                "devops-nix", "base-kit"
             ),
         )
         report = pins.check(self.root, OWNER, input_name="base", repo_name="base-kit")
@@ -185,7 +183,7 @@ class TestDisagreement(PinsCase):
             [
                 (
                     f"py/kit_nix_tools/pyproject.toml: pins {OTHER[:12]}, but flake.lock"
-                    f" locks python-devops-nix {REV[:12]}"
+                    f" locks devops-nix {REV[:12]}"
                 )
             ],
         )
@@ -198,7 +196,7 @@ class TestDisagreement(PinsCase):
             [
                 (
                     f".github/workflows/ci.yml:12: pins {OTHER[:12]}, but flake.lock locks"
-                    f" python-devops-nix {REV[:12]}"
+                    f" devops-nix {REV[:12]}"
                 )
             ],
         )
@@ -209,7 +207,7 @@ class TestDisagreement(PinsCase):
             pins.check(self.root, OWNER).problems,
             [
                 (
-                    ".github/workflows/ci.yml:8: example/python-devops-nix is used at"
+                    ".github/workflows/ci.yml:8: example/devops-nix is used at"
                     " 'main', not a 40-hex commit"
                 )
             ],
@@ -221,7 +219,7 @@ class TestDisagreement(PinsCase):
         action.parent.mkdir(parents=True)
         action.write_text(
             "runs:\n  using: composite\n  steps:\n"
-            f"    - uses: {OWNER}/python-devops-nix/.github/actions/standards-pr-policy"
+            f"    - uses: {OWNER}/devops-nix/.github/actions/standards-pr-policy"
             f"@{OTHER} # v1.3.0\n"
         )
         self.assertEqual(
@@ -229,7 +227,7 @@ class TestDisagreement(PinsCase):
             [
                 (
                     f".github/actions/own/action.yml:4: pins {OTHER[:12]}, but flake.lock"
-                    f" locks python-devops-nix {REV[:12]}"
+                    f" locks devops-nix {REV[:12]}"
                 )
             ],
         )
@@ -241,7 +239,7 @@ class TestDisagreement(PinsCase):
             [
                 (
                     "no py/**/pyproject.toml declares standards-core @"
-                    " git+https://github.com/example/python-devops-nix@<sha>"
+                    " git+https://github.com/example/devops-nix@<sha>"
                     "#subdirectory=standards"
                 )
             ],
@@ -249,14 +247,14 @@ class TestDisagreement(PinsCase):
 
     def test_bad_url_shapes(self):
         cases = {
-            "standards-core @ git+https://gitlab.com/example/python-devops-nix@"
-            + REV: "is not git+https://github.com/example/python-devops-nix@<sha>",
-            "standards-core @ git+https://github.com/other/python-devops-nix@"
+            "standards-core @ git+https://gitlab.com/example/devops-nix@"
+            + REV: "is not git+https://github.com/example/devops-nix@<sha>",
+            "standards-core @ git+https://github.com/other/devops-nix@"
             + REV
-            + "#subdirectory=standards": "comes from other/python-devops-nix",
-            "standards-core @ git+https://github.com/example/python-devops-nix@"
+            + "#subdirectory=standards": "comes from other/devops-nix",
+            "standards-core @ git+https://github.com/example/devops-nix@"
             + REV: "lacks #subdirectory=standards",
-            "standards-core @ git+https://github.com/example/python-devops-nix@v1.3.0"
+            "standards-core @ git+https://github.com/example/devops-nix@v1.3.0"
             "#subdirectory=standards": "is pinned to 'v1.3.0', not a 40-hex commit",
         }
         for requirement, text in cases.items():
@@ -277,9 +275,9 @@ class TestDisagreement(PinsCase):
         fork = lock(owner="fork")
         short = lock(rev="abc")
         cases = {
-            "the root has no python-devops-nix input": no_input,
+            "the root has no devops-nix input": no_input,
             "is locked as 'gitlab', not from github": gitlab,
-            "locks fork/python-devops-nix, not example/python-devops-nix": fork,
+            "locks fork/devops-nix, not example/devops-nix": fork,
             "has no 40-hex rev": short,
         }
         for text, doc in cases.items():

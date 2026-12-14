@@ -303,7 +303,7 @@ class Engine:
     init_app: str  # "kit-init": flake app run as `nix run --no-pure-eval .#<init_app> -- --sync`
     version_file: str = "version.txt"  # read from the locked engine tree to decide a re-exec
     tool_python: str = "3.12"  # `uv tool run --python` for audit's pinned tool runs
-    base_input: str = "python-devops-nix"  # the engine's input that locks this core (§9.4)
+    base_input: str = "devops-nix"  # the engine's input that locks this core (§9.4)
 
 
 @dataclass(frozen=True)
@@ -1887,9 +1887,9 @@ name = "standards_core"
 package = { pkgs, python ? pkgs.python3, rev ? null }:   # buildPythonPackage over ../standards (fileset minus tests, *.pyc)
   # flit-core; deps from python.pkgs (jinja2 tomlkit packaging pyyaml); pythonRuntimeDepsCheck on;
   # postInstall writes $out/${python.sitePackages}/standards_core/_source.json = { rev } when rev != null.
-  # Products pass rev = inputs.python-devops-nix.rev.
-pins = { pkgs, src, product, owner }:                    # lib.checks.mk script: flake.lock node "python-devops-nix" rev
-  # == the sha in src/py/**/pyproject.toml's standards-core URL == every <owner>/python-devops-nix/...@sha in
+  # Products pass rev = inputs.devops-nix.rev.
+pins = { pkgs, src, product, owner }:                    # lib.checks.mk script: flake.lock node "devops-nix" rev
+  # == the sha in src/py/**/pyproject.toml's standards-core URL == every <owner>/devops-nix/...@sha in
   # .github/** (python -m standards_core.testing.pins --root src --owner <owner>)
 conformance = { pkgs, product, package, module }:        # runs python -m standards_core.testing.conformance <module>
   # with the product package on PYTHONPATH (module = "kit_nix_tools.product:PRODUCT")
@@ -2643,14 +2643,14 @@ Deviations made while implementing, with the reason for each.
 ### Stage 9
 
 - **`testing/pins.py`** takes, besides §10.2's `--root`, `--owner` and `--reachable URL`: `--input` (the root
-  flake input, default `python-devops-nix`), `--repo` (its GitHub name, default the input's), `--pyproject GLOB`
+  flake input, default `devops-nix`), `--repo` (its GitHub name, default the input's), `--pyproject GLOB`
   (repeatable, default `py/**/pyproject.toml`; hidden directories and `node_modules` are skipped) and `--branch`
   (what `--reachable` reads, default `main`). It reads `standards-core @ …` in `[project].dependencies` and
   `[project.optional-dependencies]`; at least one is required, each must be `git+https://github.com/<owner>/<repo>@
   <40-hex>#subdirectory=standards`, and a `.github/**` reference on a comment line is not read (an action's usage
   comment names `@<sha>`). Owners compare case-insensitively (GitHub's). `--reachable` makes a blobless bare clone
   and asks `git for-each-ref --contains`. Exit 0, 1 (a problem), 2 (an argument), 3 (an unreadable lock, a failed
-  clone). `lib.standards.pins` takes `input ? "python-devops-nix"` and `pyprojects ? [ ]` to match, and names its
+  clone). `lib.standards.pins` takes `input ? "devops-nix"` and `pyprojects ? [ ]` to match, and names its
   check `<product>-standards-core-pins-check`. Its tests are `test_pins_check.py` (`test_pins.py` is
   `common/pins.py`'s).
 - **Action inputs beyond §8.5.** `working-directory` (default `.`) on every action that reads the checkout (all but

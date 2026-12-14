@@ -3,7 +3,7 @@
 A product reaches the core three ways, and each names one commit of the repository
 that ships it:
 
-- its ``flake.lock`` locks the root input (``--input``, default ``python-devops-nix``);
+- its ``flake.lock`` locks the root input (``--input``, default ``devops-nix``);
 - its tools' ``pyproject.toml`` (``py/**/pyproject.toml``, or each ``--pyproject``
   glob) declares ``standards-core @ git+https://github.com/<owner>/<repo>@<sha>
   #subdirectory=standards``, the dependency ``uv tool install`` resolves with no Nix;
@@ -46,7 +46,7 @@ from standards_core.common.report import (
     StandardsError,
 )
 
-DEFAULT_INPUT = "python-devops-nix"
+DEFAULT_INPUT = "devops-nix"
 DEFAULT_PYPROJECTS = ("py/**/pyproject.toml",)
 DISTRIBUTION = "standards-core"
 SUBDIRECTORY = "standards"
