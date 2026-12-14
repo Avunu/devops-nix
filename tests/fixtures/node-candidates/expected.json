@@ -1,0 +1,5 @@
+{
+  "levels1": ["app", "app/desk", "app/ui"],
+  "levels2": ["app", "app/desk", "app/ui", "app/bare/deep", "app/bare/npm", "app/tools/panel"],
+  "levels2PnpmYarn": ["app", "app/desk", "app/ui", "app/bare/deep", "app/tools/panel"]
+}

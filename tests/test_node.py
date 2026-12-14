@@ -22,11 +22,14 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-if len(sys.argv) < 4:
-    sys.exit("usage: test_node.py <python dir> <nix-detect.json> <fixtures dir>")
+if len(sys.argv) < 5:
+    sys.exit(
+        "usage: test_node.py <python dir> <nix-detect.json> <fixtures dir> <node-candidates dir>"
+    )
 sys.path.insert(0, sys.argv.pop(1))
 NIX = json.loads(Path(sys.argv.pop(1)).read_text())
 FIXTURES = Path(sys.argv.pop(1))
+CANDIDATES = Path(sys.argv.pop(1))
 
 import node
 
@@ -122,6 +125,56 @@ class Detect(unittest.TestCase):
             self.assertEqual(
                 node.pnpm_importers(lock), [".", "packages/a", "packages/b"]
             )
+
+
+class Candidates(unittest.TestCase):
+    """lib.node.candidates over tests/fixtures/node-candidates, against the
+    answers the Nix check reads from the same expected.json."""
+
+    EXPECTED = json.loads((CANDIDATES / "expected.json").read_text())
+
+    def keys(self, **layout: object) -> list[str]:
+        roots = [("app", CANDIDATES / "app"), ("plain", CANDIDATES / "plain")]
+        return [
+            k for k, _ in node.candidates(roots, exclude=["app/docs-site"], **layout)
+        ]
+
+    def test_levels_1(self) -> None:
+        self.assertEqual(self.keys(levels=1), self.EXPECTED["levels1"])
+
+    def test_levels_2(self) -> None:
+        self.assertEqual(self.keys(levels=2), self.EXPECTED["levels2"])
+
+    def test_lock_files_narrowed(self) -> None:
+        self.assertEqual(
+            self.keys(levels=2, lock_files=["pnpm-lock.yaml", "yarn.lock"]),
+            self.EXPECTED["levels2PnpmYarn"],
+        )
+
+    def test_a_root_without_a_manifest_searches_nothing(self) -> None:
+        self.assertFalse([k for k in self.keys(levels=2) if k.startswith("plain")])
+
+    def test_each_candidate_is_the_directory_it_names(self) -> None:
+        found = dict(node.candidates([("app", CANDIDATES / "app")], levels=2))
+        self.assertEqual(
+            found["app/tools/panel"], CANDIDATES / "app" / "tools" / "panel"
+        )
+
+
+class Discover(unittest.TestCase):
+    """lib.node.discover over the yarn-workspace fixture, as tests/node.nix
+    asserts it."""
+
+    def test_targets_covered_and_lockless(self) -> None:
+        root = FIXTURES / "yarn-workspace"
+        keys = [".", "frontend", "packages/a", "e2e", "tools", "missing"]
+        d = node.discover([(k, root if k == "." else root / k) for k in keys])
+        self.assertEqual([t.key for t in d.targets], [".", "e2e"])
+        self.assertEqual(
+            [(c.key, c.root) for c in d.covered],
+            [("frontend", "."), ("packages/a", ".")],
+        )
+        self.assertEqual([t.key for t in d.lockless], ["tools"])
 
 
 class Command(unittest.TestCase):

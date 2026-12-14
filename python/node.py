@@ -52,7 +52,7 @@ import selectors
 import signal
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -351,6 +351,128 @@ def detect(src: str | os.PathLike[str], key: str | None = None) -> Target | None
         ),
         members=tuple(members),
     )
+
+
+_SUBMODULE_PATH = re.compile(r"\s*path\s*=\s*(\S+)\s*")
+
+
+def submodule_paths(root: Path) -> set[str]:
+    """The `path = <subdir>` lines of the root's .gitmodules."""
+    try:
+        text = (root / ".gitmodules").read_text(encoding="utf-8")
+    except OSError:
+        return set()
+    return {
+        m.group(1)
+        for line in text.split("\n")
+        if (m := _SUBMODULE_PATH.fullmatch(line))
+    }
+
+
+def candidates(
+    roots: Iterable[tuple[str, str | os.PathLike[str]]],
+    *,
+    levels: int = 1,
+    lock_from: int = 2,
+    lock_files: Iterable[str] = tuple(LOCKFILES),
+    skip: Iterable[str] = ("node_modules",),
+    submodules: bool = True,
+    exclude: Iterable[str] = (),
+) -> list[tuple[str, Path]]:
+    """lib.node.candidates: (key, directory) for each root that has a
+    package.json, and the directories under it that may hold a target, by the
+    layout's rules (lib/node/default.nix says what each parameter means).
+    Only directories are searched, not symlinks, as Nix's readDir reports them."""
+    names = tuple(lock_files)
+    skipped_names = frozenset(skip)
+    excluded = frozenset(exclude)
+    out: list[tuple[str, Path]] = []
+    for key, src in roots:
+        root = Path(src)
+        if not (root / "package.json").is_file():
+            continue
+        out.append((key, root))
+        sub = submodule_paths(root) if submodules else set()
+
+        def skipped(rel: str, key: str = key, sub: set[str] = sub) -> bool:
+            return (
+                Path(rel).name in skipped_names
+                or rel in sub
+                or f"{key}/{rel}" in excluded
+            )
+
+        def children(
+            parents: Sequence[str], root: Path = root, skipped=skipped
+        ) -> list[str]:
+            found: list[str] = []
+            for parent in parents:
+                base = root / parent if parent else root
+                if not base.is_dir():
+                    continue
+                for entry in sorted(base.iterdir()):
+                    rel = f"{parent}/{entry.name}" if parent else entry.name
+                    if entry.is_dir() and not entry.is_symlink() and not skipped(rel):
+                        found.append(rel)
+            return found
+
+        def levels_from(depth: int, parents: Sequence[str]) -> list[tuple[str, int]]:
+            if depth > levels:
+                return []
+            kids = children(parents)
+            return [(rel, depth) for rel in kids] + levels_from(depth + 1, kids)
+
+        for rel, depth in levels_from(1, [""]):
+            directory = root / rel
+            if not (directory / "package.json").is_file():
+                continue
+            if depth < lock_from or any((directory / name).is_file() for name in names):
+                out.append((f"{key}/{rel}", directory))
+    return out
+
+
+@dataclass(frozen=True)
+class Covered:
+    """A lockless directory a target's lock installs, with that target's key."""
+
+    key: str
+    root: str
+
+
+@dataclass(frozen=True)
+class Discovery:
+    targets: tuple[Target, ...]
+    covered: tuple[Covered, ...]
+    lockless: tuple[Target, ...]
+
+
+def discover(candidates: Iterable[tuple[str, str | os.PathLike[str]]]) -> Discovery:
+    """lib.node.discover: the candidates that are targets (a lock of their own),
+    the lockless ones a target's lock covers, and the rest."""
+    found = [t for key, src in candidates if (t := detect(src, key)) is not None]
+    locked = [t for t in found if t.lock_name is not None]
+    roots = sorted(locked, key=lambda t: len(t.key), reverse=True)
+
+    def root_of(t: Target) -> Target | None:
+        for r in roots:
+            if r.key == t.key:
+                continue
+            under = r.key == "." or t.key.startswith(f"{r.key}/")
+            rel = t.key if r.key == "." else t.key.removeprefix(f"{r.key}/")
+            if under and rel in r.members:
+                return r
+        return None
+
+    covered: list[Covered] = []
+    lockless: list[Target] = []
+    for t in found:
+        if t.lock_name is not None:
+            continue
+        r = root_of(t)
+        if r is None:
+            lockless.append(t)
+        else:
+            covered.append(Covered(t.key, r.key))
+    return Discovery(tuple(locked), tuple(covered), tuple(lockless))
 
 
 # ── install ────────────────────────────────────────────────────────────────

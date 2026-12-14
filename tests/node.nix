@@ -104,6 +104,32 @@ let
       };
   };
 
+  # The layout fixture: an app with a nested frontend, a submodule, an excluded
+  # directory and deeper candidates with and without a lock, and a root with
+  # no package.json. expected.json holds the answers Python checks too.
+  candidatesFixture = ./fixtures/node-candidates;
+  expectedCandidates = builtins.fromJSON (builtins.readFile (candidatesFixture + "/expected.json"));
+  candidateKeys =
+    layout:
+    map (c: c.key) (
+      node.candidates (
+        {
+          roots = [
+            {
+              key = "app";
+              src = candidatesFixture + "/app";
+            }
+            {
+              key = "plain";
+              src = candidatesFixture + "/plain";
+            }
+          ];
+          exclude = [ "app/docs-site" ];
+        }
+        // layout
+      )
+    );
+
   # A yarn workspace: the root's lock covers frontend/ and packages/a, which
   # have none; e2e/ has its own; tools/ has neither.
   discovered = node.discover {
@@ -166,6 +192,27 @@ let
       "discover: the rest is lockless"
       [ "tools" ]
       (map (t: t.key) discovered.lockless)
+    ]
+    [
+      "candidates: one level below each root, as expected.json"
+      expectedCandidates.levels1
+      (candidateKeys { levels = 1; })
+    ]
+    [
+      "candidates: two levels, a deeper directory only with a lock of its own"
+      expectedCandidates.levels2
+      (candidateKeys { levels = 2; })
+    ]
+    [
+      "candidates: lockFiles narrowed to the pnpm and yarn locks"
+      expectedCandidates.levels2PnpmYarn
+      (candidateKeys {
+        levels = 2;
+        lockFiles = [
+          "pnpm-lock.yaml"
+          "yarn.lock"
+        ];
+      })
     ]
     [
       "the pnpm lock's project document, past the env document pnpm 12 writes"
@@ -383,7 +430,7 @@ let
     in
     ''
       echo "== ${attr} (${python.version})"
-      ${python.interpreter} -I ${./test_node.py} ${../python} ${nixDetect} ${fixtures} 2>&1
+      ${python.interpreter} -I ${./test_node.py} ${../python} ${nixDetect} ${fixtures} ${candidatesFixture} 2>&1
     '';
 in
 checks.script name { tools = [ pkgs.findutils ]; } ''

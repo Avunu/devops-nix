@@ -318,6 +318,91 @@ rec {
       lockless = map (t: removeAttrs t [ "root" ]) (lib.filter (t: t.root == null) withRoot);
     };
 
+  # The candidates a product's layout allows, as discover takes them: each
+  # root and the directories under it that may hold a target. The layout is
+  # the product's, stated as data:
+  #   roots       [ { key; src; } ]: the trees to search, one per app or
+  #               repository. A root with no package.json searches nothing.
+  #   levels      how far below a root a target may sit: 1 is its own
+  #               subdirectories, 2 those and the subdirectories under them.
+  #   lockFrom    the first level whose directories count only with a lock of
+  #               their own, beside their package.json. Above it a package.json
+  #               is enough, as for a nested frontend.
+  #   lockFiles   the lock names that count as one (default: every lock
+  #               lib.node reads). A product that installs one manager's locks
+  #               narrows it.
+  #   skip        directory names never searched (node_modules).
+  #   submodules  a root's .gitmodules paths are skipped, with what is under
+  #               them: a submodule is a project of its own.
+  #   exclude     "root/sub" keys to leave out, with what is under them.
+  # A directory is searched whether or not it holds a package.json: one with
+  # none can still hold a target below it. Only directories are searched, not
+  # symlinks, as readDir reports them.
+  candidates =
+    {
+      roots,
+      levels ? 1,
+      lockFrom ? 2,
+      lockFiles ? builtins.attrNames lockfiles,
+      skip ? [ "node_modules" ],
+      submodules ? true,
+      exclude ? [ ],
+    }:
+    let
+      dirsOf = dir: builtins.attrNames (lib.filterAttrs (_: t: t == "directory") (builtins.readDir dir));
+      submodulePathsOf =
+        src:
+        if submodules && builtins.pathExists (src + "/.gitmodules") then
+          lib.concatMap (
+            line:
+            let
+              m = builtins.match "[[:space:]]*path[[:space:]]*=[[:space:]]*([^[:space:]]+)[[:space:]]*" line;
+            in
+            if m == null then [ ] else m
+          ) (lib.splitString "\n" (builtins.readFile (src + "/.gitmodules")))
+        else
+          [ ];
+      candidatesOf =
+        root:
+        let
+          dirAt = rel: if rel == "" then root.src else root.src + "/${rel}";
+          submodulePaths = submodulePathsOf root.src;
+          skipped =
+            rel:
+            lib.elem (baseNameOf rel) skip
+            || lib.elem rel submodulePaths
+            || lib.elem "${root.key}/${rel}" exclude;
+          # The directories one level below each of `parents` that are not
+          # skipped ("" is the root itself).
+          childrenOf =
+            parents:
+            lib.filter (rel: !(skipped rel)) (
+              lib.concatMap (p: map (n: if p == "" then n else "${p}/${n}") (dirsOf (dirAt p))) parents
+            );
+          levelsFrom =
+            depth: parents:
+            if depth > levels then
+              [ ]
+            else
+              let
+                kids = childrenOf parents;
+              in
+              map (rel: { inherit rel depth; }) kids ++ levelsFrom (depth + 1) kids;
+          isTarget =
+            { rel, depth }:
+            builtins.pathExists (dirAt rel + "/package.json")
+            && (depth < lockFrom || lib.any (f: builtins.pathExists (dirAt rel + "/${f}")) lockFiles);
+        in
+        lib.optionals (builtins.pathExists (root.src + "/package.json")) (
+          [ { inherit (root) key src; } ]
+          ++ map (c: {
+            key = "${root.key}/${c.rel}";
+            src = dirAt c.rel;
+          }) (lib.filter isTarget (levelsFrom 1 [ "" ]))
+        );
+    in
+    lib.concatMap candidatesOf roots;
+
   # The package that runs a target's manager.
   managerPackage =
     {

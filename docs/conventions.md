@@ -222,6 +222,15 @@ Both products build their environment the same way: pyproject-nix, uv2nix and py
 
 A JavaScript target is a directory with a `package.json`: an Odoo addon, a Frappe app or its nested frontend. Both products build them with `lib.node`. The rules are the ones Corepack and frappe/pilot#617 already apply.
 
+### Layout
+
+-   **Convention:** a product states where its targets may sit, as data, and `lib.node.candidates` lays them out. `roots` are the trees to search, one per app or repository; a root is searched only if it has a `package.json`. `levels` is how far below a root a target may sit: 1 is its own subdirectories, 2 those and the subdirectories under them. `lockFrom` is the first level whose directories count only with a lock of their own, beside their `package.json`; above it a `package.json` is enough, so a nested frontend needs no lock. `lockFiles` are the lock names that count, every one `lib.node` reads by default. `skip` (`node_modules` by default) is never searched. `submodules` leaves out a root's `.gitmodules` paths, with what is under them: a submodule is a project of its own. `exclude` is a list of `root/sub` keys, left out with what is under them. Only directories are searched, not symlinks.
+
+    `lib.node.discover` takes what `candidates` returns, or a list the product builds itself, as odoo-nix does.
+-   **Python:** python/node.py's `candidates` and `discover` follow the same rule, and are checked against the same answers: `tests/fixtures/node-candidates/expected.json`, read by both sides.
+-   **Adopted:** odoo-nix builds its own candidates (`lib/node.nix`). frappe-nix's discovery is its own copy until it pins a revision with this function.
+-   **Check:** the base's `lib-node` checks the candidates on that fixture, Nix and Python both, and `discover` on the yarn-workspace fixture.
+
 ### Package manager
 
 -   **Convention:** the manager is chosen in this order:
