@@ -1,0 +1,92 @@
+name: selftest-nix-cache
+
+# The nix-cache action (docs/library.md):
+#
+#   claims    a real GitHub OIDC token's claims, the ones a cache's push rule binds
+#             (repository, repository_owner_id, ref, event_name), from a job of this
+#             workflow and from a reusable workflow it calls (job_workflow_ref)
+#   setup     the action on a self-hosted Nix runner: accept-flake-config and the extra
+#             caches in NIX_CONFIG for the later steps (accept-flake-config once,
+#             however often it runs; each run's caches added), and
+#             the niks3 client it pushes with built from this library's nixpkgs
+#
+# No push: there is no cache here to push to, and a pull request's token is one a cache
+# refuses. A fork's pull request has no OIDC token, so the claims jobs skip it.
+
+on:
+  pull_request:
+    paths:
+      - ".github/actions/nix-cache/**"
+      - ".github/workflows/selftest-nix-cache.yml"
+      - ".github/workflows/nix-cache-claims.yml"
+  push:
+    branches: [main]
+    paths:
+      - ".github/actions/nix-cache/**"
+      - ".github/workflows/selftest-nix-cache.yml"
+      - ".github/workflows/nix-cache-claims.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  claims:
+    if: ${{ !github.event.pull_request.head.repo.fork }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write # the token whose claims are read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The token's claims
+        run: .github/actions/nix-cache/claims.sh .github/workflows/selftest-nix-cache.yml
+
+  claims-reusable:
+    if: ${{ !github.event.pull_request.head.repo.fork }}
+    permissions:
+      contents: read
+      id-token: write # the called workflow's job asks for a token: the caller must allow it
+    uses: ./.github/workflows/nix-cache-claims.yml
+
+  setup:
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","nixos"]') }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: github.event.pull_request.head.repo.fork
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - uses: ./.github/actions/nix-cache
+        with:
+          substituters: https://cache.example.com/0123456789abcdef0123456789abcdef
+          public-keys: selftest-1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      - uses: ./.github/actions/nix-cache
+        with:
+          substituters: https://cache.example.com/twice
+      - name: NIX_CONFIG reads the flake's caches once, and each run's given ones
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$NIX_CONFIG"
+          [ "$(grep -c '^accept-flake-config = true$' <<<"$NIX_CONFIG")" = 1 ]
+          grep -qx 'extra-substituters = https://cache.example.com/0123456789abcdef0123456789abcdef' <<<"$NIX_CONFIG"
+          grep -qx 'extra-substituters = https://cache.example.com/twice' <<<"$NIX_CONFIG"
+          [ "$(nix config show accept-flake-config)" = true ]
+      - name: The niks3 client the push uses
+        run: |
+          set -euo pipefail
+          niks3=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#niks3)/bin/niks3
+          "$niks3" push --help 2>&1 | grep -q -- --auth-token-script
+      - name: A push without a token says what the job lacks
+        id: refused
+        continue-on-error: true
+        uses: ./.github/actions/nix-cache
+        with:
+          push: /dev/null
+          url: https://cache.example.com/0123456789abcdef0123456789abcdef
+          audience: https://cache.example.com/selftest
+      - run: test "${{ steps.refused.outcome }}" = failure

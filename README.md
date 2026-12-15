@@ -1,25 +1,52 @@
 # devops-nix
 
-Shared building blocks and conventions for Avunu's Nix packaging of Python application frameworks, [frappe-nix](https://github.com/Avunu/frappe-nix) and [odoo-nix](https://github.com/Avunu/odoo-nix): the secrets toolkit and backup access, the devguard core, the Python environment fixes, development-shell helpers, the production pieces inside the NixOS modules, the parts the container images share, and repository hygiene, each kept as one tested copy that both products consume.
+The shared Nix base behind Avunu's product flakes: [frappe-nix](https://github.com/Avunu/frappe-nix), [odoo-nix](https://github.com/Avunu/odoo-nix), [wordpress-nix](https://github.com/Avunu/wordpress-nix), [rakazo-nix](https://github.com/Avunu/rakazo-nix) and [samba-nix](https://github.com/Avunu/samba-nix). Each job they share is kept here as one tested copy, so the products stay consistent.
 
--   [Documentation](docs/README.md)
--   [Conventions](docs/conventions.md): how both products name and do the jobs they share.
--   [Library reference](docs/library.md): what the flake exports.
--   [Releases](docs/releases.md): versions, breaking changes, and how the products follow a release.
+**Documentation:** [docs.avunu.net/devops-nix/](https://docs.avunu.net/devops-nix/). The same pages are in [`docs/`](docs/README.md), so they also read on GitHub.
 
-A product's flake should take this repository as `github:Avunu/devops-nix/release`. The `release` branch moves only when a release is tagged, and only by a fast-forward, so a lock update never picks up an unreleased commit of `main` ([Following a release](docs/releases.md#following-a-release)).
+This is for the maintainers of those products. If you deploy or develop with one of them, start with that product's documentation.
+
+## What it provides
+
+-   **Secrets and backups**: the age secrets toolkit, recipient-drift checks and backup access over S3.
+-   **devguard**: the core of the guard rails that stop a dev shell restored from production from reaching production.
+-   **Python environments**: uv2nix overrides for native packages, grafts and lock audits.
+-   **Development-shell helpers**: ports, banners and the TUI.
+-   **NixOS and container pieces**: unit hardening, migrate-on-deploy, sockets, nginx, journald logging and the shared image labels, user and healthcheck.
+-   **Repository standards and checks**: the Nix lint, convention checks (CI pins, Dependabot, check names) and standards-core.
+
+## Quick start
+
+Take the `release` branch as a flake input. It moves only when a release is tagged, so a lock update never picks up an unreleased commit:
+
+```nix
+devops-nix = {
+  url = "github:Avunu/devops-nix/release";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+```
+
+Then use its exports as `inputs.devops-nix.lib.<name>`, as listed in the [library reference](docs/library.md).
+
+## Where to read more
+
+| I want to… | Read |
+| --- | --- |
+| see what the flake exports | [Library reference](docs/library.md) |
+| add an option, flag, variable or command a sibling product also has | [Conventions](docs/conventions.md) |
+| follow or cut a release | [Releases](docs/releases.md) |
 
 ## Development
 
 ```sh
 direnv allow              # or: nix develop
-nix fmt                   # nixfmt-rs over the tree
-nix flake check           # every check, as CI builds it
+nix fmt                   # format the Nix files
+nix flake check           # the flake checks CI runs
 prek run --all-files      # the hooks CI's lint job runs
 ```
 
-CI also builds frappe-nix's and odoo-nix's checks against each pull request.
+CI also builds frappe-nix's and odoo-nix's checks against each pull request. Commits follow [Conventional Commits](https://www.conventionalcommits.org/), as `committed.toml` defines them.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT, Copyright (c) 2026 Avunu LLC. See [LICENSE](LICENSE).
