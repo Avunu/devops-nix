@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.12.0](https://github.com/Avunu/devops-nix/compare/v1.11.0...v1.12.0) (2026-12-15)
+
+
+### Features
+
+* **node:** candidates states where a product's targets may sit ([#120](https://github.com/Avunu/devops-nix/issues/120)) ([17da9c6](https://github.com/Avunu/devops-nix/commit/17da9c60aab8972711a4da1236f25da703858d1d))
+
+
+### Bug Fixes
+
+* **standards:** default the pins input to devops-nix ([#119](https://github.com/Avunu/devops-nix/issues/119)) ([5c2ca1d](https://github.com/Avunu/devops-nix/commit/5c2ca1df62501a555f39f6c54866978dba474fe8))
+
 ## [1.11.0](https://github.com/Avunu/devops-nix/compare/v1.10.2...v1.11.0) (2026-12-13)
 
 
