@@ -211,9 +211,13 @@ expect "no GITHUB_OUTPUT: no marker is left on disk" test ! -e "$work/nooutput/.
 expect "no GITHUB_OUTPUT: nothing is staged" test -z "$(staged "$work/nooutput")"
 
 echo "== Nix (only where nix is installed)"
-# nix_value DIR: evaluates DIR's flake with a cold cache; Nix's stderr goes to the log.
+# nix_value DIR: evaluates DIR's flake with a cold cache; Nix's stderr goes to the log. Nix
+# reads NIX_CACHE_HOME ahead of XDG_CACHE_HOME, and self-hosted runners set it to a cache
+# shared between jobs, so both are pointed at the fresh directory.
 nix_value() {
-  XDG_CACHE_HOME=$(mktemp -d "$work/cache.XXXX") nix --extra-experimental-features "nix-command flakes" \
+  local cache
+  cache=$(mktemp -d "$work/cache.XXXX")
+  NIX_CACHE_HOME=$cache XDG_CACHE_HOME=$cache nix --extra-experimental-features "nix-command flakes" \
     eval --raw "git+file://$1#value" 2> "$work/log"
 }
 # nix_fails_for_the_missing_remote DIR: the evaluation fails because the removed remote is gone.
@@ -227,6 +231,7 @@ nix_reads() { test "$(nix_value "$1")" = "$2"; }
 nix_fails() { ! nix_value "$1" > /dev/null; }
 
 if command -v nix > /dev/null 2>&1; then
+  echo "using $(nix --version)"
   make_super nixsuper
   # A flake that reads a file out of its submodule, the way a project declares its submodules.
   printf '%s\n' '{ inputs.self.submodules = true; outputs = { self }: { value = builtins.readFile (self + "/sub/file.txt"); }; }' \
