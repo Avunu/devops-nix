@@ -2,7 +2,7 @@
 
 The shared Nix base behind Avunu's product flakes: [frappe-nix](https://github.com/Avunu/frappe-nix), [odoo-nix](https://github.com/Avunu/odoo-nix), [wordpress-nix](https://github.com/Avunu/wordpress-nix), [rakazo-nix](https://github.com/Avunu/rakazo-nix) and [samba-nix](https://github.com/Avunu/samba-nix). Each job they share is kept here as one tested copy, so the products stay consistent.
 
-**Documentation:** [docs.avunu.net/python-devops-nix/](https://docs.avunu.net/python-devops-nix/). The same pages are in [`docs/`](docs/README.md), so they also read on GitHub.
+**Documentation:** [docs.avunu.net/devops-nix/](https://docs.avunu.net/devops-nix/). The same pages are in [`docs/`](docs/README.md), so they also read on GitHub.
 
 This is for the maintainers of those products. If you deploy or develop with one of them, start with that product's documentation.
 
