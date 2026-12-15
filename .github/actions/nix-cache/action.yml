@@ -1,0 +1,129 @@
+name: Nix cache
+description: >-
+  Reads a project's niks3 binary caches from its flake's nixConfig, and with `push`
+  pushes the closures of the given paths to one of them with the job's GitHub OIDC
+  token: no repository secret.
+
+# The caches are a cluster's `niks3` app (nixos-cluster-orchestration, README "Project
+# caches"): each at https://cache.<domain>/<random path>/, the path its read credential.
+# The project commits that URL and the cache's key in its flake:
+#
+#   nixConfig = {
+#     extra-substituters = [ "https://cache.example.com/<path>" ];
+#     extra-trusted-public-keys = [ "acme-1:..." ];
+#   };
+#
+# and Nix takes a flake's nixConfig only with `accept-flake-config`, which the first use
+# of this action sets for the rest of the job (through NIX_CONFIG, so after the Nix
+# installer's step). Then, once there is something to push:
+#
+#   - uses: Avunu/devops-nix/.github/actions/nix-cache@<sha> # main (no release yet)
+#   - run: nix build .#checks.x86_64-linux.default --print-out-paths > "$RUNNER_TEMP/out"
+#   - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+#     uses: Avunu/devops-nix/.github/actions/nix-cache@<sha> # main (no release yet)
+#     with:
+#       push: ${{ runner.temp }}/out
+#       url: https://cache.example.com/<path>
+#       audience: https://cache.example.com/acme
+#
+# A push needs `permissions: id-token: write` on the job, and on the caller of a reusable
+# workflow that pushes. The token is asked for with `audience`, the cache's (by default
+# https://<hostname>/<cache name>, never the secret path; `avc cache show` prints it), and
+# the cache takes it only from the repositories, refs and
+# events its `push` rule names: a pull request's run is refused, whatever its workflow
+# says. The token is fetched again when it nears its end, so a long push does not lapse.
+#
+# Nix uses a substituter the flake or NIX_CONFIG names only for a trusted user, or when the
+# daemon lists it in `trusted-substituters`: a GitHub-hosted runner's Nix (the installer
+# action's) trusts the runner's user; a self-hosted runner's host must do one or the other
+# (nix.settings.trusted-users, or the caches' hostname prefix in trusted-substituters).
+#
+# Without a nixConfig the caches can be given here instead (`substituters`,
+# `public-keys`); a flake's nixConfig is the one place a developer's machine reads too.
+
+inputs:
+  substituters:
+    description: >-
+      Caches to read beyond the flake's nixConfig, separated by spaces. Optional; a cache's
+      URL is its read credential, so pass it from a secret if the repository is public.
+    default: ""
+  public-keys:
+    description: Their public keys (`<name>:<base64>`), separated by spaces. Optional.
+    default: ""
+  push:
+    description: >-
+      A file of store paths, one a line (`nix build --print-out-paths`), whose closures are
+      pushed. Empty: nothing is pushed, the step only sets up reading.
+    default: ""
+  url:
+    description: The cache to push to, as the flake names it. Required with `push`.
+    default: ""
+  audience:
+    description: >-
+      The OIDC token's audience, as the cache's push rule names it (`avc cache show`
+      prints it). Required with `push`.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Read the caches
+      shell: bash
+      env:
+        SUBSTITUTERS: ${{ inputs.substituters }}
+        PUBLIC_KEYS: ${{ inputs.public-keys }}
+      run: |
+        set -euo pipefail
+        # NIX_CONFIG is read by every later step's nix. accept-flake-config once a job; the
+        # caches given here each time (the extra- settings add up).
+        conf=()
+        [ -n "${NIX_CONFIG:-}" ] && conf+=("$NIX_CONFIG")
+        grep -qx 'accept-flake-config = true' <<<"${NIX_CONFIG:-}" || conf+=("accept-flake-config = true")
+        [ -n "$SUBSTITUTERS" ] && conf+=("extra-substituters = $SUBSTITUTERS")
+        [ -n "$PUBLIC_KEYS" ] && conf+=("extra-trusted-public-keys = $PUBLIC_KEYS")
+        eof="EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+        { echo "NIX_CONFIG<<$eof"; printf '%s\n' "${conf[@]}"; echo "$eof"; } >> "$GITHUB_ENV"
+
+    - name: Push to the cache
+      if: inputs.push != ''
+      shell: bash
+      env:
+        PATHS_FILE: ${{ inputs.push }}
+        URL: ${{ inputs.url }}
+        AUDIENCE: ${{ inputs.audience }}
+        LIBRARY: ${{ github.action_path }}/../../..
+      run: |
+        set -euo pipefail
+        [ -n "$URL" ] || { echo "::error::nix-cache: \`push\` needs \`url\`, the cache to push to"; exit 1; }
+        [ -n "$AUDIENCE" ] || { echo "::error::nix-cache: \`push\` needs \`audience\`, the cache's (\`avc cache show\` prints it)"; exit 1; }
+        [ -r "$PATHS_FILE" ] || { echo "::error::nix-cache: no file $PATHS_FILE to push from"; exit 1; }
+        if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+          echo "::error::nix-cache: the job has no OIDC token to push with: give it \`permissions: id-token: write\` (and the caller of a reusable workflow)"
+          exit 1
+        fi
+        url="${URL%/}"
+        export AUDIENCE
+
+        # niks3 runs this before its first request and again before the token lapses.
+        script="$RUNNER_TEMP/nix-cache-oidc-token"
+        cat > "$script" <<'SCRIPT'
+        #!/usr/bin/env bash
+        set -euo pipefail
+        token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+          --get --data-urlencode "audience=$AUDIENCE" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)
+        payload=$(cut -d. -f2 <<<"$token" | tr '_-' '/+')
+        while [ $(( ${#payload} % 4 )) -ne 0 ]; do payload+="="; done
+        exp=$(base64 -d <<<"$payload" | jq -r .exp)
+        jq -cn --arg t "$token" --arg e "$(date -u -d "@$exp" +%Y-%m-%dT%H:%M:%SZ)" '{token: $t, expires_at: $e}'
+        SCRIPT
+        chmod 0700 "$script"
+
+        # niks3 from the nixpkgs this library pins, so every project pushes with the same one.
+        niks3=$(nix build --no-link --print-out-paths --inputs-from "$LIBRARY" nixpkgs#niks3)/bin/niks3
+        mapfile -t paths < <(grep -v '^[[:space:]]*$' "$PATHS_FILE")
+        if [ "${#paths[@]}" -eq 0 ]; then
+          echo "nix-cache: $PATHS_FILE names no paths: nothing pushed"
+          exit 0
+        fi
+        echo "nix-cache: pushing the closures of ${#paths[@]} paths"
+        "$niks3" push --server-url "$url" --auth-token-script "$script" "${paths[@]}"
