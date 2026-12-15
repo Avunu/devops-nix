@@ -1,0 +1,25 @@
+name: nix-cache-claims
+
+# The nix-cache action's OIDC claims as a reusable workflow sees them: a project's push job
+# is often one, and its token then names the reusable workflow in `job_workflow_ref` while
+# `repository`, `ref` and `event_name` stay the caller's. selftest-nix-cache.yml calls it.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  claims:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write # the token whose claims are read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The token's claims
+        run: .github/actions/nix-cache/claims.sh .github/workflows/nix-cache-claims.yml
