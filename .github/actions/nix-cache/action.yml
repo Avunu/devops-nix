@@ -118,8 +118,12 @@ runs:
         SCRIPT
         chmod 0700 "$script"
 
-        # niks3 from the nixpkgs this library pins, so every project pushes with the same one.
-        niks3=$(nix build --no-link --print-out-paths --inputs-from "$LIBRARY" nixpkgs#niks3)/bin/niks3
+        # niks3 from the nixpkgs this library pins, so every project pushes with the same one; curl
+        # and jq for the token script too, which a self-hosted runner's PATH may lack.
+        mapfile -t tools < <(nix build --no-link --print-out-paths --inputs-from "$LIBRARY" nixpkgs#niks3 nixpkgs#curl.bin nixpkgs#jq.bin)
+        for d in "${tools[@]}"; do PATH="$d/bin:$PATH"; done
+        export PATH
+        niks3=$(command -v niks3)
         mapfile -t paths < <(grep -v '^[[:space:]]*$' "$PATHS_FILE")
         if [ "${#paths[@]}" -eq 0 ]; then
           echo "nix-cache: $PATHS_FILE names no paths: nothing pushed"
