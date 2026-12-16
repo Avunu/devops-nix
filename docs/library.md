@@ -4,7 +4,7 @@ description: What devops-nix exports, from the secrets toolkit to the NixOS piec
 nav_title: Library
 order: 2
 tags: [reference, nix, lib]
-updated: 2026-12-02
+updated: 2026-12-16
 ---
 
 # Library reference
@@ -151,7 +151,7 @@ standards-core (`standards/`, import `standards_core`) is the engine a product b
 | `lib.standards.package { pkgs, python ? pkgs.python3, rev ? null }` | standards-core as a Python package (flit, jinja2, tomlkit, packaging, pyyaml). With `rev` (a product passes `inputs.devops-nix.rev`), the commit is written to `standards_core/_source.json`, which `standards_core.revision()` and the version-skew row read. |
 | `lib.standards.pins { pkgs, src, product, owner, input ? "devops-nix", pyprojects ? [ ] }` | The product's `standards-core-pins` check: `src`'s `flake.lock` locks `input` at the commit its tools' `pyproject.toml` (`py/**/pyproject.toml`, or `pyprojects`) names in `standards-core @ git+https://github.com/<owner>/<input>@<sha>#subdirectory=standards`, and every `<owner>/<input>/…@<sha>` under `.github/` uses the same commit (`python -m standards_core.testing.pins`). The product's CI runs the module with `--reachable https://github.com/<owner>/<input>`, which also requires the commit on `main` or a `v*` tag. |
 | `lib.standards.conformance { pkgs, product, package, module }` | `python -m standards_core.testing.conformance <module>` with the product's package: the product meets the core's contract (its static, render and CI parts). |
-| `lib.standards.check { pkgs, interpreters ? … }` | standards-core's own suite, against its two stub products, on every interpreter a preset names. |
+| `lib.standards.check { pkgs, interpreters ? … }` | standards-core's own suite, against its two stub products, on every interpreter a preset names, with git and shellcheck on PATH. |
 | `standards_core.testing` | `conformance`, `pins`, and `fakes` (a fake GitHub transport, an in-process CLI run, git in a throwaway repository, fake locks) for a product's own tests. |
 | `checks.<system>.lib-standards`, `checks.<system>.lib-standards-neutral` | The suite, and the grep that no product or organisation is named under `standards/`, in the `standards-*` actions, `lib/standards.nix` or these checks. |
 | `.github/actions/standards-install` | Installs the product's tools with `uv tool install` at the engine revision `flake.lock` pins (`install-spec` with `{owner}`, `{repo}`, `{rev}`), or from an `override` path; exports `<P>_EXPECT_REV` (and `<P>_ALLOW_SKEW=1` with `override`, `<P>_FETCH_TOKEN` with `fetch-token`). With `hardened: "true"`, for a job that can hold a GitHub App's key (GitHub-hosted Linux X64 only), it installs instead from the engine's committed `uv.lock` by hash (`source`, `project`, `git-sources`, `build-requirements`), only at revisions on each repository's protected default branch, with a pinned uv whose binary is checked by sha256, uv's own hashed CPython, no cache or configuration, and an empty environment; it refuses a job environment that could steer uv, git, gh, Python or TLS in later steps, and a git or gh that is not the image's. Outputs `rev`, `version`. |
@@ -166,6 +166,19 @@ Every action names the product's command through its `cli` input, passes its inp
 A product depends on standards-core two ways, both at one commit: `"standards-core @ git+https://github.com/<owner>/devops-nix@<sha>#subdirectory=standards"` in its tools' `[project].dependencies`, which `uv tool install` resolves with no Nix, and `lib.standards.package { inherit pkgs python; rev = inputs.devops-nix.rev; }` in its Nix package. `lib.standards.pins` keeps those and the actions' `@<sha>` equal.
 
 Fleet rollout of an engine release is release-driven: the engine's rollout workflow runs `<cli> repo rollout --emit-patch DIR --base <sha> --tag-sha <sha>` with no token (it writes a patch and `meta.json`, and pushes nothing), then `<cli> ci verify-rollout-patch` with the tag's own tools before it mints one: the patch must be the tag's render of the base plus the locked engine, or it is held for review or rejected. Run by hand, `<cli> repo rollout --to vX.Y.Z` uses the same branch, `standards/<engine>`, and leaves it alone while it carries someone else's commits. A product supplies its lock-file rules (`ci.rollout_lock_paths`, `ci.rollout_lock_rules`) and its pre-update edit (`sync.rollout_prepare`); see DESIGN §16.B.
+
+### Optional core modules
+
+The core also ships whole modules a product may take or leave: their managed files, templates, parameters and handlers. A product opts in by listing the module in both `Modules.names` and `Modules.core_optional`, and by declaring it in its `modules.schema.json` (at least `enable`). A product that does not opt in sees nothing of it. A product that opts in may not manage one of the module's paths itself: its manifest refuses to load, and conformance reports it.
+
+**`claude-code`** (off by default). Claude Code's PreToolUse hook, which runs the repository's prek hooks before a `git commit`. prek runs on `git commit` only in a clone where someone ran `prek install`, so without it a Claude Code session in a fresh clone commits what CI's lint then refuses. While the module is on and `.pre-commit-config.yaml` is live (the product renders it, or the repository tracks its own when the product renders none), sync manages:
+
+| File | How |
+| --- | --- |
+| `.claude/hooks/prek-pre-commit.sh` | Whole and executable. It finds `git commit` in a Bash command (through `-C`, `cd`, chains and subshells; not `commit-tree`, quoted text, comments or here-document bodies), runs prek over the files the commit could include and the commit-msg hooks over a message given in the command, and blocks the command (exit 2) with prek's output when they fail, whatever `--no-verify` says. A hook that rewrites an untracked file, which prek misses, is a failure too. prek comes from the dev shell: PATH (with the product's command beside it), `direnv exec`, or `nix develop --no-pure-eval`. Without any of them the commit runs, with a warning. `--parse --command '…'` prints what it would check. |
+| `.claude/settings.json` | Merged. Only the hook group whose command runs the script is the module's: the repository's own hooks, permissions and other settings stay its own. Turning the module off removes the group, and deletes the file when nothing else was in it. |
+
+Parameters: `claude-code.enable` and `claude-code.timeout` (600 seconds: the first run in a clone installs the hook environments and may enter the dev shell; past the timeout the command runs unchecked). `--check` reports a copy of the script without its executable bit as drift, and sync sets it. The module has no `.gitignore` entry of its own: each product adds `/.claude/settings.local.json` (each developer's own Claude Code settings) to its own `.gitignore` block while the module is on, from the module's `claude_code.gitignore` template value.
 
 Conventions: [Standards](conventions.md#standards).
 
