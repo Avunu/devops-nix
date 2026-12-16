@@ -175,7 +175,7 @@ entry.
 | `repo/apply.py` | frappe `commands/repo/apply.py` | `SELF_REPO` → `product.self_repo`; `documentation_url` → `hooks.documentation_url`. The `BYPASS_FALLBACKS` text names `release_pattern` |
 | `repo/audit.py` | frappe `commands/repo/audit.py` | core rows A1, A2, A3, A4, A5, A9, A10, A11 are generic (§7.4). The product's `audit_rows` add to or replace them. `run_tool` uses `<PREFIX>_ALLOW_SKEW` and `engine.tool_python`; `tool_spec` → `hooks.tool_spec`; `<PREFIX>_ISSUE_TOKEN` |
 | `repo/doctor.py` | frappe `commands/repo/doctor.py` | core rows for releases, dependabot auto-merge, labels and the private profile fetch token. `hooks.doctor_rows` appends the rest (listing/registry rows are Frappe's) |
-| `repo/rollout.py` | frappe `commands/repo/rollout.py` | `nix flake update <engine.flake_input>`; the commit subject `f"chore(deps): {engine.flake_input} {to}"`; the one branch `standards/{engine.flake_input}` (`rolloutpatch.branch`, §16.B G10); the rollout bot from `ci.rollout_workflow`'s `env.BOT` (frappe's `ROLLOUT_WORKFLOW`); `leave_frozen_release` → `sync.rollout_prepare`; `.#<engine.init_app> -- --sync`; `set_profile_ref` edits `[tool.<table>] profile`. The relock step comes from `sync.rollout_steps` (Frappe value `[["nix","run","--no-pure-eval",".#relock"]]`; a product whose new engine release can change the checkout's install set sets the same step) |
+| `repo/rollout.py` | frappe `commands/repo/rollout.py` | `nix flake update <engine.flake_input>`; the commit subject `f"chore(deps): {engine.flake_input} {to}"`; the one branch `standards/{engine.flake_input}` (`rolloutpatch.branch`, §16.B G10); the rollout bot from `engine.rollout_workflow`'s `env.BOT` (frappe's `ROLLOUT_WORKFLOW`); `leave_frozen_release` → `sync.rollout_prepare`; `.#<engine.init_app> -- --sync`; `set_profile_ref` edits `[tool.<table>] profile`. The relock step comes from `sync.rollout_steps` (Frappe value `[["nix","run","--no-pure-eval",".#relock"]]`; a product whose new engine release can change the checkout's install set sets the same step) |
 
 ### 2.6 `standards_core/testing/`, `data/`
 
@@ -305,6 +305,7 @@ class Engine:
     version_file: str = "version.txt"  # read from the locked engine tree to decide a re-exec
     tool_python: str = "3.12"  # `uv tool run --python` for audit's pinned tool runs
     base_input: str = "devops-nix"  # the engine's input that locks this core (§9.4)
+    rollout_workflow: str = ""  # the engine's rollout workflow, whose env.BOT `repo rollout` reads; "" → none (§16.B)
 
 
 @dataclass(frozen=True)
@@ -501,7 +502,6 @@ class CiConfig:
     rollout_lock_rules: Callable[[LockReview], Verification] | None = None  # judges them; set exactly with rollout_lock_paths
     rollout_original_move: Callable[[Mapping[str, Any], Mapping[str, Any]], bool] = lambda base, new: False
     rollout_block_markers: tuple[tuple[str, str], ...] = ()  # (begin, end) lines of a `blocks` file's managed spans
-    rollout_workflow: str = ""  # the engine's rollout workflow, whose env.BOT `repo rollout` reads; "" → none
 
 
 # --- the product --------------------------------------------------------------------
@@ -3195,7 +3195,7 @@ branch:
   after them through `git_safe`;
 - before the push the branch's commits that the integration branch lacks are read (`foreign_commits`): a commit is
   the rollout's only when both its author and committer are the rollout bot (the engine's
-  `ci.rollout_workflow`, read at `--to` from the repository the lock names, its `env.BOT` when it is a `[bot]`
+  `engine.rollout_workflow`, read at `--to` from the repository the lock names, its `env.BOT` when it is a `[bot]`
   login; `""` when the product names no workflow) or the email `git var GIT_AUTHOR_IDENT` gives, and its subject
   starts `chore(deps): <engine>`. Any other commit leaves the branch alone, with a comment on its open pull
   request, unless the branch is stale: its latest pull request (`state=all`, newest first) is closed or merged and
@@ -3209,3 +3209,7 @@ branch:
 
 `automerge.disarm(pr_url)` and `automerge.enable(product, pr_url, repo, integration, gates, merge_method,
 head_sha)` are §16.A G2's.
+
+`engine.rollout_workflow` (`""` → none; a relative POSIX path, checked in `__post_init__`) is on `Engine`, as it
+describes the engine repository; frappe-nix sets `".github/workflows/rollout.yml"`. The parity harness compares
+`rollout_bot` with frappe-nix-tools' over the same contents-API answers.

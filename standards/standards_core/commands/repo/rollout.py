@@ -29,7 +29,7 @@ auto-merge under the safety rule (``<cli> ci enable-automerge``): only when the
 integration branch requires every enabled gate, else the label ``needs-review``. A
 branch that has a commit by anyone but the rollout (a ``chore(deps): <engine input>``
 commit by you, or by the bot the engine's rollout workflow commits as: its ``env.BOT``,
-read from the locked engine repository at ``--to``, ``ci.rollout_workflow``) is left
+read from the locked engine repository at ``--to``, ``engine.rollout_workflow``) is left
 alone, with a comment on its pull request, while that pull request is open or no pull
 request holds those commits. Once its latest pull request is merged or closed and the
 branch is still that pull request's head, the branch is stale and the next rollout
@@ -347,7 +347,7 @@ def rollout_bot(product: Product, locked: dict, ref: str) -> str:
     rollout's."""
     import yaml
 
-    workflow_path = product.ci.rollout_workflow
+    workflow_path = product.engine.rollout_workflow
     if not workflow_path:
         return ""
     owner, repo = locked.get("owner"), locked.get("repo")

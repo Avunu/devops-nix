@@ -183,7 +183,7 @@ PR5 = "https://github.com/example/demo_unit/pull/5"
 PR9 = "https://github.com/example/demo_unit/pull/9"
 #: The stub with its rollout workflow named, so the bot is read from the engine.
 ROLLOUT_STUB = dataclasses.replace(
-    STUB, ci=dataclasses.replace(STUB.ci, rollout_workflow=WORKFLOW)
+    STUB, engine=dataclasses.replace(STUB.engine, rollout_workflow=WORKFLOW)
 )
 
 
@@ -325,7 +325,7 @@ LOCKED = {"owner": "example", "repo": "stub-nix"}
 
 class TestRolloutBot(RepoCase):
     """The rollout workflow's env.BOT, read from the engine repository the lock names
-    at the release (``ci.rollout_workflow``)."""
+    at the release (``engine.rollout_workflow``)."""
 
     def test_reads_env_bot(self):
         self.gh.routes[("GET", ROLLOUT_YML)] = contents(

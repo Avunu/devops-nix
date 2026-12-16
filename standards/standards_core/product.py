@@ -225,6 +225,10 @@ class Engine:
     tool_python: str = "3.12"  # `uv tool run --python` for audit's pinned tool runs
     # the engine's input that locks this core (§9.4)
     base_input: str = "devops-nix"
+    # The engine repository's rollout workflow, whose `env.BOT` names the bot its
+    # rollout commits as (`repo rollout` by hand reads it); "" → only your own commits
+    # count as the rollout's.
+    rollout_workflow: str = ""
 
 
 @dataclass(frozen=True)
@@ -534,10 +538,6 @@ class CiConfig:
     # (begin line, end line) pairs of the product's own managed blocks in a `blocks`
     # file: the text outside them may only lose lines in a rollout.
     rollout_block_markers: tuple[tuple[str, str], ...] = ()
-    # The engine repository's rollout workflow, whose `env.BOT` names the bot its
-    # rollout commits as (`repo rollout` by hand reads it); "" → only your own commits
-    # count as the rollout's.
-    rollout_workflow: str = ""
 
 
 # --- the product --------------------------------------------------------------------
@@ -715,13 +715,15 @@ class Product:
                 out.append(
                     f"ci.rollout_block_markers: {pair!r} is not two different lines"
                 )
-        workflow = self.ci.rollout_workflow
+        workflow = self.engine.rollout_workflow
         if workflow and (
             PurePosixPath(workflow).is_absolute()
             or ".." in PurePosixPath(workflow).parts
             or "\\" in workflow
         ):
-            out.append(f"ci.rollout_workflow {workflow!r} is not a relative POSIX path")
+            out.append(
+                f"engine.rollout_workflow {workflow!r} is not a relative POSIX path"
+            )
 
         if bool(self.fixtures) != (self.hooks.write_fixture is not None):
             out.append("fixtures and hooks.write_fixture must be set together")
