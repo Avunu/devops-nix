@@ -55,23 +55,18 @@ class TestMessageRules(unittest.TestCase):
             [],
         )
 
-    def test_no_bang_names_the_product(self):
-        found = policy.message_problems(STUB, "feat!: x", policy.Rules(no_bang=True))
-        self.assertEqual(
-            found,
-            [
-                (
-                    "'feat!: x': `!` marks a major bump, and a stub-nix major is made"
-                    " only with a `Release-As: <N>.0.0` footer"
-                )
-            ],
-        )
-        self.assertEqual(
-            policy.message_problems(
-                STUB, "chore: x\n\nRelease-As: 2.0.0", policy.Rules(no_bang=True)
-            ),
-            [],
-        )
+    def test_major_free_rules_accept_a_major(self):
+        # One rolling channel: `!` is how an engine ships a major (DESIGN §16.D).
+        free = policy.rules_for(STUB, None, major_free=True, base_branch="main")
+        self.assertIsNone(free.scheme)
+        self.assertFalse(free.pr_checks)
+        for msg in (
+            "feat!: x",
+            "fix(api)!: y",
+            "fix: y\n\nBREAKING CHANGE: z",
+            "chore: x\n\nRelease-As: 2.0.0",
+        ):
+            self.assertEqual(policy.message_problems(STUB, msg, free), [], msg)
 
 
 class PolicyCase(CheckoutCase):
@@ -332,7 +327,7 @@ class TestDispatch(PolicyCase):
 
 
 class TestMajorFree(PolicyCase):
-    """An engine repository's own pr-policy: no table, `!` refused."""
+    """An engine repository's own pr-policy: no table, and `!` makes a major."""
 
     def setUp(self):
         super().setUp()
@@ -355,18 +350,19 @@ class TestMajorFree(PolicyCase):
         code, out, err = self.major_free("feat: fine", sha)
         self.assertEqual(code, 0, out + err)
 
-    def test_bang_title_fails(self):
+    def test_bang_title_passes(self):
         sha = self.branch("feature", "feat: fine")
-        code, _out, err = self.major_free("feat!: break it", sha)
-        self.assertEqual(code, 1)
-        self.assertIn("a stub-nix major is made only with a `Release-As", err)
+        code, out, err = self.major_free("feat!: break it", sha)
+        self.assertEqual(code, 0, out + err)
 
-    def test_bang_commit_and_breaking_footer_fail(self):
+    def test_bang_commit_and_breaking_footer_pass(self):
         sha = self.branch("feature", "fix(api)!: break it")
-        self.assertEqual(self.major_free("fix: fine", sha)[0], 1)
+        code, out, err = self.major_free("fix: fine", sha)
+        self.assertEqual(code, 0, out + err)
         git(self.root, "checkout", "-q", "main")
         sha = self.branch("other", "fix: x\n\nBREAKING CHANGE: y")
-        self.assertEqual(self.major_free("fix: x", sha)[0], 1)
+        code, out, err = self.major_free("fix: x", sha)
+        self.assertEqual(code, 0, out + err)
 
     def test_release_as_any_major_passes(self):
         sha = self.branch("feature", "feat: first release\n\nRelease-As: 1.0.0")
@@ -569,7 +565,7 @@ class TestDependabotSubjectLength(PolicyCase):
         self.assertEqual(code, 1)
         self.assertIn("too long", err)
 
-    def test_dependabot_bang_title_fails(self):
+    def test_dependabot_bang_title_passes(self):
         git(self.root, "branch", "main")
         sha = self.dependabot_branch("fix(deps): bump x")
         values = {
@@ -580,9 +576,8 @@ class TestDependabotSubjectLength(PolicyCase):
             "PR_AUTHOR": "dependabot[bot]",
         }
         with mock.patch.dict(os.environ, values):
-            code, _out, err = self.fn("policy", "--pr", "--major-free")
-        self.assertEqual(code, 1)
-        self.assertIn("`!` marks a major bump", err)
+            code, out, err = self.fn("policy", "--pr", "--major-free")
+        self.assertEqual(code, 0, out + err)
 
     def test_dependabot_commit_with_bad_type_fails(self):
         sha = self.dependabot_branch("bump: x from 1 to 2")
