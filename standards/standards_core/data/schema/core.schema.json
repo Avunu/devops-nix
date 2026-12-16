@@ -157,6 +157,27 @@
         }
       }
     },
+    "optional-modules": {
+      "$comment": "The optional core modules (DESIGN §4.2): compose keeps each only for a product that opts into it (Modules.core_optional), so no other product's schemas see it.",
+      "claude-code": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Claude Code's PreToolUse hook that runs the repository's prek hooks before a git commit: .claude/hooks/prek-pre-commit.sh and its entry in .claude/settings.json, while .pre-commit-config.yaml is live.",
+        "properties": {
+          "enable": {
+            "type": "boolean",
+            "default": false,
+            "description": "Whether the module is on."
+          },
+          "timeout": {
+            "type": "integer",
+            "default": 600,
+            "minimum": 1,
+            "description": "Seconds Claude Code gives the hook (its first run in a clone installs the hook environments and may enter the dev shell); past it, the command runs unchecked."
+          }
+        }
+      }
+    },
     "profile-ref": {
       "type": "string",
       "pattern": "^(minimal|recommended(@[0-9]+\\.[0-9]+)?|github:.+|gitlab:.+|git\\+https://.+|\\./[^/].*)$",

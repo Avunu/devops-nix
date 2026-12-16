@@ -20,8 +20,8 @@
 #       (python -m standards_core.testing.pins). Reachability needs the network, so the
 #       product's CI runs the module with --reachable instead.
 #   check { pkgs, interpreters ? <the presets' interpreters> }
-#       pytest standards/tests on every interpreter, with git on PATH and no
-#       global git configuration.
+#       pytest standards/tests on every interpreter, with git and shellcheck (for
+#       the claude-code hook script) on PATH and no global git configuration.
 { lib }:
 let
   pythonLib = import ./python { inherit lib; };
@@ -150,7 +150,10 @@ rec {
     in
     checks.script "lib-standards" {
       src = tests;
-      tools = [ pkgs.git ];
+      tools = [
+        pkgs.git
+        pkgs.shellcheck
+      ];
       env = {
         GIT_CONFIG_GLOBAL = "/dev/null";
         PYTHONDONTWRITEBYTECODE = "1";

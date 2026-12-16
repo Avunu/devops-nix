@@ -601,8 +601,12 @@ def core_handlers() -> dict[str, Handler]:
 
 
 def registry(product: Product) -> Mapping[str, Handler]:
-    """The core's handlers and the product's (which may not shadow a core name)."""
+    """The core's handlers, those of the optional core modules the product opts into
+    (DESIGN §4.2), and the product's (which may shadow neither)."""
+    from standards_core.scaffold import optional
+
     out: dict[str, Any] = core_handlers()
+    out.update(optional.handlers(product))
     out.update(product.handlers)
     return out
 

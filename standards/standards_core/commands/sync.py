@@ -286,7 +286,11 @@ def _apply(
     name = product.identity.name
     touched = []
     for item in items:
-        if item.code != DRIFT or item.command or item.wanted == item.current:
+        if (
+            item.code != DRIFT
+            or item.command
+            or (item.wanted == item.current and not item.chmod)
+        ):
             continue
         # No link on the way (a retired link itself is deleted, never followed).
         target = engine.inside(product, root, item.path, link_ok=True)
@@ -297,10 +301,14 @@ def _apply(
             target.unlink(missing_ok=True)
             print(f"{name} sync: - {item.path} ({item.problem})", file=sys.stderr)
         else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if target.is_symlink():
-                target.unlink()  # write a regular file, never through a link
-            target.write_text(item.wanted)
+            if item.wanted != item.current:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.is_symlink():
+                    target.unlink()  # write a regular file, never through a link
+                target.write_text(item.wanted)
+            if item.executable:
+                mode = target.stat().st_mode
+                target.chmod(mode | (mode & 0o444) >> 2)  # x wherever r
             print(f"{name} sync: + {item.path}", file=sys.stderr)
         touched.append(item.path)
     return touched

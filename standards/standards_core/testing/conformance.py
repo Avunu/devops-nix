@@ -48,7 +48,11 @@ from typing import TYPE_CHECKING, Any
 from standards_core.common import config, schema
 from standards_core.common.data import product_roots
 from standards_core.common.report import StandardsError
-from standards_core.product import CORE_HANDLERS, CORE_MODULES
+from standards_core.product import (
+    CORE_HANDLERS,
+    CORE_MODULES,
+    CORE_OPTIONAL_MODULES,
+)
 
 if TYPE_CHECKING:
     from standards_core.product import Product
@@ -218,6 +222,8 @@ def _manifest(product: Product) -> list[str]:
         return out
     roots = product_roots(product)
     handlers = set(CORE_HANDLERS) | set(product.handlers)
+    for name in product.modules.core_optional:
+        handlers |= set(CORE_OPTIONAL_MODULES[name])
     for entry in parsed.entries:
         where = f"manifest.d/{entry.fragment}: {entry.path}"
         if entry.handler is not None and entry.handler not in handlers:
