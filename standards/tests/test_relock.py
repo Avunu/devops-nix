@@ -157,6 +157,19 @@ class TestRelockPatch(Repo):
         code, out, _ = self.cli("ci", "relock-patch", "--out", str(patch))
         self.assertEqual((code, out.strip()), (0, "empty=true"))
 
+    def test_a_workflow_moved_out_is_refused_under_its_old_path(self):
+        """No renames: a moved file is a delete and an add, so the patch names the
+        workflow path it leaves."""
+        (self.root / ".github/workflows/ci.yml").rename(self.root / "ci.yml")
+        patch = Path(self.tmp.name) / "relock.patch"
+        code, out, _ = self.cli("ci", "relock-patch", "--out", str(patch))
+        self.assertEqual(code, 1, out)
+        self.assertIn(".github/workflows/ci.yml", out)
+        text = patch.read_text()
+        self.assertNotIn("rename from", text)
+        self.assertIn("deleted file mode", text)
+        self.assertIn("new file mode", text)
+
     def test_workflow_patch_refused(self):
         (self.root / ".github/workflows/ci.yml").write_text("name: changed\n")
         patch = Path(self.tmp.name) / "relock.patch"

@@ -14,6 +14,7 @@ from types import MappingProxyType
 from support import KIT, STUB, product_copy, without_fixtures
 
 from standards_core.ci.verdict import DecisionRule
+from standards_core.commands import CiStep
 from standards_core.common import repo
 from standards_core.product import CiConfig, Fixture, Modules
 from standards_core.scaffold import handlers
@@ -368,6 +369,16 @@ class TestCiPart(unittest.TestCase):
         self.assertProblem(
             product, "ci.decision_table[1] (uv): update 'patch'", render=False
         )
+
+    def test_extra_steps_register_themselves(self):
+        product = self.ci(extra_steps=(CiStep("lazy", lambda sub, product: None),))
+        self.assertProblem(
+            product,
+            "ci.extra_steps: RuntimeError: ci step 'lazy' did not register itself",
+            render=False,
+        )
+        product = self.ci(arg_aliases={"--old": "--wait-checks soon"})
+        self.assertProblem(product, "ci.extra_steps: RuntimeError", render=False)
 
     def test_labels_name_modules_and_colors(self):
         product = self.ci(labels={"x": ("c5def5", "x", "nope"), "y": ("blue", "y", "")})

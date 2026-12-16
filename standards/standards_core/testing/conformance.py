@@ -22,7 +22,8 @@ clean with ``sync --check``, and a second write changes no byte; every ``seed_te
 holds its entry's anchor.
 
 The CI part: every decision rule names a verdict and an update kind that exist; the
-labels name modules the product has; every gate's required context is distinct, the
+``ci`` command builds with the product's own steps (``ci.extra_steps``, each registering
+itself) and its aliases; the labels name modules the product has; every gate's required context is distinct, the
 required-checks the schema admits are gates, and every dispatch context is a gate's;
 and for every branching whose flow is ``post-merge-bump``, each fixture rendered under it
 has ``ci.ci_workflow`` and every workflow in ``ci.contexts`` run on ``push`` to the
@@ -427,11 +428,22 @@ def _render(product: Product) -> list[str]:
 _COLOR = re.compile(r"[0-9a-fA-F]{6}")
 
 
+def _ci_parser(product: Product) -> None:
+    """Build ``<cli> ci`` alone: the product's steps and aliases (a product bug raises
+    ``RuntimeError``)."""
+    import argparse
+
+    from standards_core.commands import ci
+
+    ci.register(argparse.ArgumentParser().add_subparsers(), product)
+
+
 def _ci_rules(product: Product) -> list[str]:
     """The decision table, the labels, and the gates against the repo-policy values."""
     from standards_core.ci import labels, verdict
 
     out = verdict.problems(product)
+    _guard(out, "ci.extra_steps", lambda: _ci_parser(product))
     modules = set(product.modules.names)
     for name, value in labels(product).items():
         if not (isinstance(value, tuple) and len(value) == 3):

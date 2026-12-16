@@ -15,12 +15,13 @@ from support import KIT, STUB, run_cli
 from support.checkouts import CheckoutCase, NestedConfigCase
 
 from standards_core import cli
-from standards_core.ci import automerge, drift, labels, release, verdict
+from standards_core.ci import CORE_STEPS, automerge, drift, labels, release, verdict
 from standards_core.ci.conventional import SEMVER
 from standards_core.ci.verdict import DecisionRule
+from standards_core.commands import CiStep
 from standards_core.common import github
 from standards_core.common.github import GitHubError, Result
-from standards_core.common.report import ConfigError
+from standards_core.common.report import ConfigError, EnvError
 from standards_core.product import CiConfig
 
 REPO = "example/unit"
@@ -292,7 +293,7 @@ class TestVerdict(FakeCase):
                 STUB,
                 "github_actions",
                 group="actions",
-                dependency_names="example/stub-nix",
+                dependency_names="example/stub-nix, actions/checkout",
                 engine_repo="Example/stub-nix",
             ),
             "review",
@@ -323,7 +324,7 @@ class TestVerdict(FakeCase):
             STUB,
             "github_actions",
             group="actions",
-            dependency_names="example/stub-nix",
+            dependency_names="example/stub-nix/.github/workflows/stub-lint.yml, x/y",
             engine_repo="Example/stub-nix",
             policy="all",
         )
@@ -356,8 +357,64 @@ class TestVerdict(FakeCase):
         )
         self.assertIsNone(verdict.match(product, "npm_and_yarn"))
 
+    def test_engine_pins(self):
+        """``$engine`` is the engine repository or anything under it (a reusable
+        workflow by its path); a PR that moves only those is closed, whatever the
+        policy, and one that moves another action too is reviewed."""
+        workflow = "Example/stub-nix/.github/workflows/stub-lint.yml"
+        for names, want in (
+            ("example/stub-nix", "close"),
+            (workflow, "close"),
+            (f"example/stub-nix, {workflow}", "close"),
+            (f"{workflow}, actions/checkout", "review"),
+            # not under the engine: the grouped-actions rule
+            ("example/stub-nix-fork", "auto"),
+        ):
+            for policy in verdict.POLICIES:
+                with self.subTest(names=names, policy=policy):
+                    got = verdict.decide(
+                        STUB,
+                        "github_actions",
+                        group="actions" if names else "",
+                        dependency_names=names,
+                        engine_repo="example/stub-nix",
+                        policy=policy,
+                    )
+                    self.assertEqual(got, want)
+        # No name: never "every name matches".
+        self.assertEqual(
+            verdict.match(STUB, "github_actions", engine_repo="example/stub-nix"), None
+        )
+        # Without an engine repository, $engine matches nothing.
+        self.assertEqual(
+            verdict.decide(STUB, "github_actions", dependency_names=workflow), "auto"
+        )
+        rule = STUB.ci.decision_table[0]
+        self.assertEqual(
+            verdict.patterns(STUB, rule, {}, "example/stub-nix"),
+            ["example/stub-nix", "example/stub-nix/*"],
+        )
+        self.assertEqual(verdict.patterns(STUB, rule, {}, ""), [])
+
+    def test_every_name(self):
+        product = dataclasses.replace(
+            STUB,
+            ci=CiConfig(
+                decision_table=(
+                    DecisionRule("uv", "auto", names=("a*",), every_name=True),
+                )
+            ),
+        )
+
+        def d(names):
+            return verdict.decide(product, "uv", dependency_names=names)
+
+        self.assertEqual(d("ab, ac"), "auto")
+        self.assertEqual(d("ab, b"), "review")
+        self.assertEqual(d(""), "review")
+
     def test_an_unset_param_matches_nothing(self):
-        rule = STUB.ci.decision_table[2]
+        rule = STUB.ci.decision_table[3]
         self.assertEqual(verdict.patterns(STUB, rule, {}, ""), ["example/pilot*"])
         self.assertEqual(
             verdict.patterns(STUB, rule, {"docs-patterns": ["a", "b"]}, ""),
@@ -379,6 +436,14 @@ class TestVerdict(FakeCase):
         self.assertEqual(verdict.nix_verdict("rollout-input-moved"), "close")
         self.assertEqual(verdict.nix_verdict("patch"), "wait")
 
+    def test_nix_verdict_with_locks(self):
+        """Given verify-relock's decision, an empty relock merges only on ok."""
+        self.assertEqual(verdict.nix_verdict("empty", "ok"), "auto")
+        self.assertEqual(verdict.nix_verdict("empty", "needs-review"), "review")
+        self.assertEqual(verdict.nix_verdict("empty", ""), "review")
+        self.assertEqual(verdict.nix_verdict("patch", ""), "wait")
+        self.assertEqual(verdict.nix_verdict("rollout-input-moved", "ok"), "close")
+
     def test_problems(self):
         self.assertEqual(verdict.problems(STUB), [])
         product = dataclasses.replace(
@@ -388,6 +453,7 @@ class TestVerdict(FakeCase):
                     DecisionRule("uv", "merge"),
                     DecisionRule("uv", "auto", update="patch"),
                     DecisionRule("uv", "auto", names=("$nope", "$param:")),
+                    DecisionRule("uv", "auto", every_name=True),
                 )
             ),
         )
@@ -404,6 +470,7 @@ class TestVerdict(FakeCase):
                 ),
                 "ci.decision_table[2] (uv): unknown token '$nope'",
                 "ci.decision_table[2] (uv): unknown token '$param:'",
+                "ci.decision_table[3] (uv): every_name without names",
             ],
         )
 
@@ -436,7 +503,8 @@ class TestVerdict(FakeCase):
         self.assertEqual((code, stdout.strip()), (0, "review"), err)
         code, stdout, err = run_cli(
             STUB, "ci", "verdict", "--ecosystem", "github_actions",
-            "--dependency-group", "actions", "--dependency-names", "example/stub-nix",
+            "--dependency-group", "actions",
+            "--dependency-names", "example/stub-nix, x/y",
             "--engine-repo", "example/stub-nix", "--policy", "all",
         )  # fmt: skip
         self.assertEqual((code, stdout.strip()), (0, "review"), err)
@@ -470,7 +538,8 @@ class TestArgAliases(FakeCase):
     def test_plain_alias(self):
         code, stdout, err = run_cli(
             STUB, "ci", "verdict", "--ecosystem", "github_actions",
-            "--dependency-group", "actions", "--dependency-names", "example/stub-nix",
+            "--dependency-group", "actions",
+            "--dependency-names", "example/stub-nix, x/y",
             "--stub-nix-repo", "example/stub-nix",
         )  # fmt: skip
         self.assertEqual((code, stdout.strip()), (0, "review"), err)
@@ -504,6 +573,181 @@ class TestArgAliases(FakeCase):
         self.assertIn("{semver,stub-major}", out)
         _, out, _ = run_cli(KIT, "ci", "fast-forward", "--help")
         self.assertIn("{semver,kit-series}", out)
+
+
+def ci_steps(product):
+    """``<cli> ci``'s subparsers action."""
+    parser = cli.build_parser(product)
+    ci = parser._subparsers._group_actions[0].choices["ci"]
+    return ci._subparsers._group_actions[0]
+
+
+def extra_step(name, after="", text="", flags=()):
+    """A product step that prints its name and its flags' values."""
+
+    def run(args):
+        print(name, *(getattr(args, f.lstrip("-").replace("-", "_")) for f in flags))
+        return 0
+
+    def register(sub, product):
+        q = sub.add_parser(name, help=text or f"the {name} step")
+        for flag in flags:
+            q.add_argument(flag, default="")
+        q.set_defaults(func=run)
+
+    return CiStep(name, register, after)
+
+
+def with_steps(*steps, **ci):
+    return dataclasses.replace(
+        STUB, ci=dataclasses.replace(STUB.ci, extra_steps=steps, **ci)
+    )
+
+
+class TestExtraSteps(FakeCase):
+    """``ci.extra_steps``: a product's own ``ci`` steps among the core's (DESIGN §8.1)."""
+
+    def test_core_steps_in_order(self):
+        self.assertEqual(tuple(ci_steps(STUB).choices), CORE_STEPS)
+        self.assertEqual(
+            tuple(a.dest for a in ci_steps(STUB)._choices_actions), CORE_STEPS
+        )
+
+    def test_placed_after_their_step(self):
+        product = with_steps(
+            extra_step("relock-extras", after="relock-inputs"),
+            extra_step("relock-more", after="relock-inputs"),
+            extra_step("contract"),
+            extra_step("verify-extras", after="drift"),
+            extra_step("after-extras", after="relock-extras"),
+            extra_step("contract-check", after="contract"),
+        )
+        sub = ci_steps(product)
+        want = list(CORE_STEPS)
+        i = want.index("relock-inputs") + 1
+        want[i:i] = ["relock-extras", "after-extras", "relock-more"]
+        want += ["verify-extras", "contract", "contract-check"]
+        # "after-extras" follows relock-extras, so relock-more comes after it.
+        self.assertEqual(list(sub.choices), want)
+        self.assertEqual([a.dest for a in sub._choices_actions], want)
+        code, out, _ = run_cli(product, "ci", "--help")
+        self.assertEqual(code, 0)
+        listing = out.partition("  <step>\n")[2].partition("\noptions:")[0]
+        lines = [
+            ln.split()[0]
+            for ln in listing.splitlines()
+            if ln.startswith("    ") and not ln.startswith("     ")
+        ]
+        self.assertEqual(lines, want)
+
+    def test_runs_with_the_product(self):
+        product = with_steps(extra_step("relock-extras", flags=("--probe",)))
+        code, out, err = run_cli(product, "ci", "relock-extras", "--probe", "yes")
+        self.assertEqual((code, out), (0, "relock-extras yes\n"), err)
+
+    def test_aliases_and_help_texts_apply(self):
+        product = dataclasses.replace(
+            with_steps(extra_step("relock-extras", flags=("--engine-repo",))),
+            help=MappingProxyType(
+                {
+                    "ci relock-extras:summary": "the product's text",
+                    "ci relock-extras --stub-nix-repo": "the old name",
+                }
+            ),
+        )
+        code, out, err = run_cli(
+            product, "ci", "relock-extras", "--stub-nix-repo", "example/stub-nix"
+        )
+        self.assertEqual((code, out), (0, "relock-extras example/stub-nix\n"), err)
+        _, out, _ = run_cli(product, "ci", "--help")
+        self.assertRegex(out, r"\n    relock-extras +the product's text\n")
+        _, out, _ = run_cli(product, "ci", "relock-extras", "--help")
+        self.assertIn("the old name", out)
+
+    def test_a_step_that_does_not_register_itself(self):
+        def nothing(sub, product):
+            return None
+
+        def two(sub, product):
+            sub.add_parser("one")
+            sub.add_parser("other")
+
+        def aliased(sub, product):
+            sub.add_parser("one", aliases=["uno"], help="one").set_defaults(
+                func=lambda args: 0
+            )
+
+        with self.assertRaisesRegex(RuntimeError, "'one' did not register itself"):
+            cli.build_parser(with_steps(CiStep("one", nothing)))
+        with self.assertRaisesRegex(
+            RuntimeError, "'one' registered other steps: other"
+        ):
+            cli.build_parser(with_steps(CiStep("one", two)))
+        sub = ci_steps(with_steps(CiStep("one", aliased)))
+        self.assertIs(sub.choices["uno"], sub.choices["one"])
+        self.assertEqual(list(sub.choices)[-2:], ["one", "uno"])
+
+    def test_the_product_refuses_a_bad_step(self):
+        step = extra_step("relock-extras")
+        for steps, text in (
+            ((extra_step("hold"),), "shadows the core's step"),
+            ((step, step), "is listed twice"),
+            ((extra_step("Bad_Name"),), "not kebab-case"),
+            ((extra_step("x", after="nope"),), "after 'nope' names no core step"),
+            (
+                (extra_step("x", after="y"), extra_step("y")),
+                "after 'y' names no core step and no extra step listed before it",
+            ),
+            (("relock-extras",), "is not a CiStep"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, text):
+                with_steps(*steps)
+
+
+class TestConstantAliases(FakeCase):
+    """``"--old": "--flag <value>"``: a flag without a value that gives the target flag
+    a constant (DESIGN §8.1, §16.A G7)."""
+
+    def parse(self, product, *argv):
+        return cli.build_parser(product).parse_args(list(argv))
+
+    def product(self, **aliases):
+        return dataclasses.replace(
+            STUB,
+            ci=dataclasses.replace(
+                STUB.ci,
+                arg_aliases=MappingProxyType({**STUB.ci.arg_aliases, **aliases}),
+            ),
+        )
+
+    def test_appends_to_a_repeatable_flag(self):
+        product = self.product(**{"--extras-assets": "--dispatch-after assets.yml"})
+        base = ("ci", "fast-forward", "--release-branch", "r", "--sha", "a" * 40)
+        args = self.parse(product, *base, "--extras-assets")
+        self.assertEqual(args.dispatch_after, ["assets.yml"])
+        args = self.parse(
+            product, *base, "--dispatch-after", "x.yml", "--extras-assets"
+        )
+        self.assertEqual(args.dispatch_after, ["x.yml", "assets.yml"])
+        self.assertEqual(self.parse(product, *base).dispatch_after, [])
+        _, out, _ = run_cli(product, "ci", "fast-forward", "--help")
+        self.assertIn("same as --dispatch-after assets.yml", out)
+        code, _, err = run_cli(product, *base, "--extras-assets", "v")
+        self.assertEqual(code, 2, err)
+
+    def test_stores_a_typed_value(self):
+        product = self.product(**{"--wait-long": "--wait-checks 600"})
+        base = ("ci", "fast-forward", "--release-branch", "r", "--sha", "a" * 40)
+        self.assertEqual(self.parse(product, *base, "--wait-long").wait_checks, 600.0)
+        self.assertEqual(self.parse(product, *base).wait_checks, 0.0)
+
+    def test_a_value_the_target_refuses_is_a_product_bug(self):
+        for value in ("--wait-checks soon", "--merge-method octopus", "--dry-run yes"):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(RuntimeError, "ci.arg_aliases"),
+            ):
+                cli.build_parser(self.product(**{"--old": value}))
 
 
 class TestAutomerge(FakeCase):
@@ -565,7 +809,8 @@ class TestAutomerge(FakeCase):
         fake = self.use(Fake(protected(["ci / lint"])))  # lacks the other gates
         with mock.patch("builtins.print") as p:
             self.assertEqual(self.apply("auto"), "needs-review")
-        self.assertFalse(any(c[:2] == ("pr", "merge") for c in fake.clis))
+        self.assertFalse(any("--auto" in c for c in fake.clis))
+        self.assertEqual(fake.clis[0], ("pr", "merge", "--disable-auto", PR))
         create = [
             i
             for i, c in enumerate(fake.clis)
@@ -590,14 +835,14 @@ class TestAutomerge(FakeCase):
         )
         with mock.patch("builtins.print"):
             self.assertEqual(self.apply("auto"), "needs-review")
-        self.assertFalse(any(c[:2] == ("pr", "merge") for c in fake.clis))
+        self.assertFalse(any("--auto" in c for c in fake.clis))
 
     def test_merge_auto_refused(self):
         fake = self.use(
             Fake(
                 protected([f"ci / {g}" for g in GATES]),
                 {
-                    ("pr", "merge"): Result(
+                    ("pr", "merge", "--auto"): Result(
                         1, "", "GraphQL: Auto merge is not allowed for this repository"
                     )
                 },
@@ -608,6 +853,7 @@ class TestAutomerge(FakeCase):
         self.assertTrue(
             any(c[:2] == ("pr", "edit") and "needs-review" in c for c in fake.clis)
         )
+        self.assertIn(("pr", "merge", "--disable-auto", PR), fake.clis)
         self.assertIn("::notice::", printed(p))
 
     def test_a_failed_label_is_a_notice(self):
@@ -624,6 +870,83 @@ class TestAutomerge(FakeCase):
         self.assertEqual(fake.clis, [])
         with mock.patch("builtins.print"):
             self.assertEqual(self.apply("relock", relock_state="empty"), "merging")
+
+    def test_an_empty_relock_merges_only_on_ok_locks(self):
+        fake = self.use(Fake(protected([f"ci / {g}" for g in GATES])))
+        with mock.patch("builtins.print"):
+            self.assertEqual(
+                self.apply("relock", relock_state="empty", locks="needs-review"),
+                "needs-review",
+            )
+            self.assertEqual(
+                self.apply("relock", relock_state="empty", locks=""), "needs-review"
+            )
+        self.assertFalse(any("--auto" in c for c in fake.clis))
+        with mock.patch("builtins.print"):
+            self.assertEqual(
+                self.apply("relock", relock_state="empty", locks="ok"), "merging"
+            )
+        self.assertIn(("pr", "merge", "--auto", "--squash", PR), fake.clis)
+
+    def test_locks_cli(self):
+        fake = self.use(Fake(protected(["ci / lint"])))
+        argv = (
+            "ci", "automerge", "--pr-url", PR, "--repo", REPO,
+            "--integration", "develop", "--gates", "lint", "--ecosystem", "nix",
+            "--dependency-names", "core-lib", "--relock", "empty",
+        )  # fmt: skip
+        code, _, err = run_cli(STUB, *argv, "--locks", "")
+        self.assertEqual(code, 0, err)
+        self.assertFalse(any("--auto" in c for c in fake.clis))
+        code, _, err = run_cli(STUB, *argv, "--locks", "ok")
+        self.assertEqual(code, 0, err)
+        self.assertIn(("pr", "merge", "--auto", "--squash", PR), fake.clis)
+        code, _, err = run_cli(STUB, *argv, "--locks", "reject")
+        self.assertEqual(code, 2, err)
+
+    def test_engine_pins_close_with_their_own_text(self):
+        fake = self.use(Fake())
+        pins = ["example/stub-nix/.github/workflows/stub-lint.yml"]
+        with mock.patch("builtins.print") as p:
+            got = self.apply("close", ecosystem="github_actions", moved=pins)
+        self.assertEqual(got, "closed")
+        self.assertEqual(
+            [c[:2] for c in fake.clis], [("pr", "comment"), ("pr", "close")]
+        )
+        self.assertEqual(
+            fake.clis[0][-1],
+            f"This PR moves only stub-nix pins ({pins[0]}). stub-nix moves through its"
+            " release rollout (`stub-nix repo rollout`), which moves flake.lock, the"
+            " pins and the rendered files together; a pin edited on its own never"
+            " passes `ci / lint`'s sync check. Closing.",
+        )
+        self.assertIn("stub-nix pins move through stub-nix repo rollout", printed(p))
+        fake = self.use(Fake())
+        product = dataclasses.replace(KIT, ci=dataclasses.replace(KIT.ci, contexts=()))
+        with mock.patch("builtins.print"):
+            self.apply("close", product=product, ecosystem="github_actions")
+        self.assertTrue(
+            fake.clis[0][-1].startswith(
+                "This PR moves only kit-nix pins (kit-nix's reusable workflows)."
+            )
+        )
+        self.assertIn("never passes the sync check.", fake.clis[0][-1])
+
+    def test_cli_closes_engine_pins_naming_the_dependencies(self):
+        fake = self.use(Fake())
+        names = "example/stub-nix/.github/workflows/a.yml, example/stub-nix"
+        code, _, err = run_cli(
+            STUB, "ci", "automerge", "--pr-url", PR, "--repo", REPO,
+            "--integration", "develop", "--gates", "lint",
+            "--ecosystem", "github_actions", "--dependency-names", names,
+            "--engine-repo", "example/stub-nix",
+        )  # fmt: skip
+        self.assertEqual(code, 0, err)
+        self.assertIn(
+            "(example/stub-nix/.github/workflows/a.yml, example/stub-nix)",
+            fake.clis[0][-1],
+        )
+        self.assertEqual(fake.clis[1][:2], ("pr", "close"))
 
     def test_nix_rollout_input_closes(self):
         fake = self.use(Fake())
@@ -670,38 +993,80 @@ class TestAutomerge(FakeCase):
         self.assertFalse(any(c[:2] == ("pr", "merge") for c in fake.clis))
 
     def test_review_turns_off_auto_merge_an_earlier_head_enabled(self):
-        """GitHub keeps auto-merge on when the PR moves; a held head turns it off."""
-        on = Result(0, json.dumps({"autoMergeRequest": {"mergeMethod": "SQUASH"}}))
-        fake = self.use(Fake(cli_answers={("pr", "view"): on}))
-        with mock.patch("builtins.print") as p:
+        """GitHub keeps auto-merge on when the PR moves; a held head turns it off,
+        before the label."""
+        fake = self.use(Fake())
+        with mock.patch("builtins.print"):
             self.assertEqual(self.apply("review"), "needs-review")
-        self.assertIn(("pr", "merge", "--disable-auto", PR), fake.clis)
-        self.assertIn("auto-merge turned off", printed(p))
-        fake = self.use(Fake(protected(["ci / lint"]), {("pr", "view"): on}))
+        self.assertEqual(
+            [c[:3] for c in fake.clis],
+            [
+                ("pr", "merge", "--disable-auto"),
+                ("label", "create", "needs-review"),
+                ("pr", "edit", PR),
+            ],
+        )
+        fake = self.use(Fake(protected(["ci / lint"])))
         with mock.patch("builtins.print"):
             self.assertEqual(self.apply("auto"), "needs-review")
         self.assertIn(("pr", "merge", "--disable-auto", PR), fake.clis)
         self.assertFalse(any("--auto" in c for c in fake.clis))
 
-    def test_review_leaves_auto_merge_off_alone(self):
-        fake = self.use(Fake())
+    def test_a_failed_disarm_reads_the_pr_back(self):
+        """``disarm``: a refused ``--disable-auto`` is fine only when the PR says
+        auto-merge is off; otherwise it raises, and nothing is labelled."""
+        refused = {("pr", "merge", "--disable-auto"): Result(1, "", "forbidden")}
+        off = Result(0, json.dumps({"autoMergeRequest": None}))
+        on = Result(0, json.dumps({"autoMergeRequest": {"mergeMethod": "SQUASH"}}))
+        fake = self.use(Fake(cli_answers={**refused, ("pr", "view"): off}))
         with mock.patch("builtins.print"):
             self.assertEqual(self.apply("review"), "needs-review")
-        self.assertFalse(any(c[:2] == ("pr", "merge") for c in fake.clis))
+        self.assertIn(("pr", "edit", PR, "--add-label", "needs-review"), fake.clis)
+        for view in (on, Result(1, "", "boom"), Result(0, "not json")):
+            with self.subTest(view=view):
+                fake = self.use(Fake(cli_answers={**refused, ("pr", "view"): view}))
+                with self.assertRaises(EnvError) as e:
+                    self.apply("review")
+                self.assertIn(
+                    f"could not turn off auto-merge on {PR}", str(e.exception)
+                )
+                self.assertIn("forbidden", str(e.exception))
+                self.assertFalse(any(c[:2] == ("pr", "edit") for c in fake.clis))
+                self.assertFalse(any(c[:2] == ("label", "create") for c in fake.clis))
 
-    def test_a_failed_disable_is_a_notice(self):
-        on = Result(0, json.dumps({"autoMergeRequest": {"mergeMethod": "SQUASH"}}))
+    def test_hold(self):
+        fake = self.use(Fake())
+        with mock.patch("builtins.print") as p:
+            self.assertEqual(
+                automerge.hold(STUB, PR, REPO, "the relock adds a package"),
+                "needs-review",
+            )
+        self.assertEqual(fake.clis[0], ("pr", "merge", "--disable-auto", PR))
+        self.assertIn("--repo", fake.clis[1])
+        self.assertIn("::notice::the relock adds a package", printed(p))
+
+    def test_hold_cli(self):
+        fake = self.use(Fake())
+        code, out, err = run_cli(
+            STUB, "ci", "hold", "--pr-url", PR, "--repo", REPO, "--reason", "why"
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("::notice::why", out)
+        self.assertIn(f"labelled {PR} needs-review", out)
+        self.assertEqual(fake.clis[0][:3], ("pr", "merge", "--disable-auto"))
         self.use(
             Fake(
                 cli_answers={
-                    ("pr", "view"): on,
                     ("pr", "merge"): Result(1, "", "forbidden"),
+                    ("pr", "view"): Result(1, "", "boom"),
                 }
             )
         )
-        with mock.patch("builtins.print") as p:
-            self.assertEqual(self.apply("review"), "needs-review")
-        self.assertIn(f"could not turn off auto-merge on {PR}", printed(p))
+        code, _, err = run_cli(STUB, "ci", "hold", "--pr-url", PR, "--repo", REPO)
+        self.assertEqual(code, 3, err)
+        self.assertIn("could not turn off auto-merge", err)
+        code, _, err = run_cli(STUB, "ci", "hold", "--repo", REPO)
+        self.assertEqual(code, 2, err)
 
     def test_auto_merge_enabled_reads_garbage_as_off(self):
         self.use(Fake(cli_answers={("pr", "view"): Result(0, "not json")}))
@@ -721,7 +1086,7 @@ class TestAutomerge(FakeCase):
         fake = self.use(Fake())
         with mock.patch("builtins.print"):
             self.assertEqual(self.apply("review"), "needs-review")
-        self.assertEqual(fake.clis[0][:3], ("label", "create", "needs-review"))
+        self.assertEqual(fake.clis[1][:3], ("label", "create", "needs-review"))
 
     def test_cli_exit_0_and_output(self):
         self.use(Fake(protected([])))
