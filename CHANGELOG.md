@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.13.0](https://github.com/Avunu/devops-nix/compare/v1.12.0...v1.13.0) (2026-12-16)
+
+
+### Features
+
+* **ci:** nix-cache action for the niks3 binary caches ([#124](https://github.com/Avunu/devops-nix/issues/124)) ([7f2f04e](https://github.com/Avunu/devops-nix/commit/7f2f04e224a14119227124c97be42472139bdd0e))
+
+
+### Bug Fixes
+
+* **ci:** report a long Nix error instead of failing with exit 141 ([#126](https://github.com/Avunu/devops-nix/issues/126)) ([0637992](https://github.com/Avunu/devops-nix/commit/0637992038a6e706094d38a8af72643a61990fc2))
+
 ## [1.12.0](https://github.com/Avunu/devops-nix/compare/v1.11.0...v1.12.0) (2026-12-15)
 
 
