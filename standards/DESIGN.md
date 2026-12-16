@@ -169,7 +169,7 @@ entry.
 | `config.py` | frappe `commands/config.py` | copied. `--github-output modules` is unchanged |
 | `profile.py` | frappe `commands/profile.py` | `show`/`--explain`/`list` copied (stage 2). `validate` (stage 3, since it calls `engine.build` and `render`) uses `product.fixtures` and `hooks.write_fixture` (**resolves the blocker** profile → `fixtures`, `_throwaway`'s hard-coded `hooks.py`). The frappe `pilot-assets` skip becomes `Fixture.requires` |
 | `paths.py` | frappe `commands/paths.py` | `data-path` prints the first root that has the file. `pin-path` is copied |
-| `policy.py` | frappe `commands/policy.py` | `Rules.major` → `Rules.scheme` + `cfg` + `facts`. The `compat` lazy import → `hooks.pr_checks(PrContext)` (**resolves the blocker** policy → `compat`). `--major-free` is kept (an engine repository's own rules); its reason text is `f"a {identity.name} major is made only with a \`Release-As: <N>.0.0\` footer"`, which is frappe's text for `name = "frappe-nix"`. `committed_cmd` → `hooks.committed_argv(root)` (default: frappe's rule, the tools project when `tools/pyproject.toml` exists, else `committed` on PATH) |
+| `policy.py` | frappe `commands/policy.py` | `Rules.major` → `Rules.scheme` + `cfg` + `facts`. The `compat` lazy import → `hooks.pr_checks(PrContext)` (**resolves the blocker** policy → `compat`). `--major-free` is kept (an engine repository's own rules). It refused `!` and `BREAKING CHANGE` with frappe's text, `f"a {identity.name} major is made only with a \`Release-As: <N>.0.0\` footer"`; since §16.D it refuses neither, and `Rules.no_bang` is gone. `committed_cmd` → `hooks.committed_argv(root)` (default: frappe's rule, the tools project when `tools/pyproject.toml` exists, else `committed` on PATH) |
 | `ci.py` | frappe `commands/ci.py` | the same steps, plus `bump`; `fast-forward` gains `--wait-checks`, and `--tag` becomes optional. `appgates.load` → `repoconfig.load(product, …)`. `--frappe-nix-repo` → `--engine-repo`; `--docs-patterns` → `--param KEY=JSON` (repeatable); `--frappe-major N` → `--set KEY=JSON` (a cfg override for the step); `--version-scheme` choices = `"semver"` + `product.version_schemes`. frappe's reusable workflows keep working through `ci.arg_aliases` (§3.1, §8.1): Frappe value `{"--frappe-nix-repo": "--engine-repo", "--docs-patterns": "--param docs-patterns", "--frappe-major": "--set frappe-major"}` |
 | `sync.py` | frappe `commands/sync.py` | §6.3. `_passthrough` → `sync.passthrough`. `--frappe-version`, `--site` and `--init-listing` move to `sync.add_arguments`, which is called at each core flag's slot so a product flag keeps its frappe position (§6.2). `_create_table` uses `pyproject.add_table`. `_repo_settings` keys on `releases` and `dependabot` (core modules). Formatting → `sync.post_write`. Node-lock seeds and relock → `sync.phase_b_after` |
 | `repo/__init__.py` | frappe `commands/repo/__init__.py` | adds `targets` |
@@ -330,6 +330,19 @@ class Paths:
 
 
 @dataclass(frozen=True)
+class Renamed:  # §16.D
+    old: str  # dotted key path, "checks.docs-url"
+    new: str  # dotted key path, "docs.url"
+    since: str  # "YYYY-MM-DD": the release that renamed it; the window starts here
+
+
+@dataclass(frozen=True)
+class Removed:  # §16.D
+    key: str  # dotted key path
+    message: str  # names the replacement: "renamed to docs.url on 2026-09-01"
+
+
+@dataclass(frozen=True)
 class Modules:
     names: tuple[str, ...]  # every module, in documentation order; must include CORE_MODULES (§4.2)
     needs: Mapping[str, tuple[str, ...]] = mapping_field()  # module → modules it needs on (exit 2 otherwise)
@@ -338,6 +351,9 @@ class Modules:
     app_only: tuple[str, ...] = ()  # top-level keys only the checkout's table sets, beyond the core's
     resolved_from_profile: tuple[str, ...] = ()  # org-only lists copied into cfg, beyond retire/extra-files
     required: str = "dev-shell"  # the module every opted-in checkout has on (enable = false is exit 2)
+    renamed: tuple[Renamed, ...] = ()  # keys of profiles and checkout tables renamed: alias with a warning (§16.D)
+    removed: tuple[Removed, ...] = ()  # keys refused with a message naming their replacement (§16.D)
+    deprecation_days: int = 90  # days a rename warns before conformance asks for it in `removed`
     core_optional: tuple[str, ...] = ()  # optional core modules opted into (§4.2); each also in names
 
 
@@ -561,6 +577,9 @@ Any violation raises `ValueError` naming the field.
 - `modules.names` are unique and kebab-case.
 - `modules.needs`, `modules.github_only` and `modules.required` refer only to names in `modules.names`.
 - `modules.names` includes every core module (§4.2).
+- `modules.renamed` and `modules.removed` (§16.D) name dotted key paths; each `since` is `YYYY-MM-DD`; an old key is
+  listed once, is not its own new key, and is in one of the two; no rename's new key is another's old key;
+  `removed` messages are not empty; `deprecation_days` is positive.
 - `modules.core_optional` names each optional core module (`CORE_OPTIONAL_MODULES`) at most once, and each is
   in `modules.names`. No `handlers` key shadows a handler of an opted-into optional module.
 - Every `version_schemes`, `branching` and `handlers` key is new: shadowing a core name is refused.
@@ -825,13 +844,30 @@ The product root holds `profiles/minimal.toml` and `profiles/recommended@<minor>
 released (S42). Plain `recommended` means the newest snapshot. `builtin_names`, `builtin_name`, `builtin_profile`
 and `is_builtin` are copied, reading through the roots.
 
+**One rolling channel** (§16.D). A checkout or an org profile's `extends` names `minimal` or a family's plain name
+(`config.listed_names`); `profile list` shows those. The snapshot files stay as data: the newest is what the family
+means, and the older ones are what the changed-defaults warning and a named snapshot's warning compare against
+(`config.load_builtin(product, stem)` reads one file as shipped, with the deprecation table applied quietly). A
+named snapshot (`recommended@1.0`) resolves to its family's newest snapshot (`builtin_name`), with a warning listing
+each default that differs and the line that keeps the old value (`config.snapshot_lines`); when the product no
+longer ships that file, the warning says so and lists nothing. The `extends` pattern admits any
+`<family>@<major>.<minor>`, shipped or not. **Retiring a snapshot:** a product deletes the file. A name that still
+says it keeps resolving, with the warning alone, and the changed-defaults warning stays silent for a checkout whose
+`HEAD` ran a version older than the oldest snapshot left. A product keeps a snapshot while its fleet may still be
+on a release that resolved to it (in practice: for one deprecation window after the next snapshot ships).
+
+The changed-defaults warning (`scaffold/defaults.warn_changed`) follows the family a checkout names directly or
+through its org profile's `extends` (`Resolved.builtin_ref`). It prints each default that changed since the
+snapshot `HEAD`'s version resolved to, leaving out keys the org profile or the table sets, and then the line that
+keeps each old value (`key = <old>`); it no longer suggests pinning a snapshot.
+
 **Deployment projects** (new). A product whose targets include deployment projects (a site, or another repository
 that is deployed rather than released) also ships `profiles/deployment@<minor>.toml`, a second snapshot family:
 plain `deployment` means its newest snapshot, as `recommended` does its own, and the changed-defaults warning
 follows it the same way. A deployment project has no release flow: no release tool (release-please), no tags and
 no release branch. Conformance refuses a `deployment@*` that turns `releases` on, and resolution refuses a
 checkout (or an org profile) built on one that turns it on. `config.FAMILIES` is `("recommended", "deployment")`;
-`builtin_names` lists `minimal`, then each family's snapshots, oldest first; `config.families(product)` is the
+`builtin_names` lists `minimal`, then each family's snapshot files, oldest first; `config.families(product)` is the
 plain names the product has (`recommended`, and `deployment` when it ships a snapshot), which `extends`, the
 checkout's `profile` pattern (`profile-ref`, composed per product) and the error texts list. A product that ships no `deployment@*` sees no change.
 
@@ -839,8 +875,10 @@ Merge order, unchanged from frappe §8.4:
 
 1. built-in (`profile` itself, or the org profile's `extends`) ← org (locked `standards-profile`, or `./<dir>`) ←
    app table;
-2. each layer is validated on its own: profile-only keys are refused in the app, and app-only keys and
-   `x-app-only` parameters are refused in a profile;
+2. the deprecation table (§16.D, `config.migrate`) is applied to the org profile and the app table: a renamed key
+   moves to its new key with a warning, and a removed key, or an old key beside its new one, is exit 2. Then each
+   layer is validated on its own: profile-only keys are refused in the app, and app-only keys and `x-app-only`
+   parameters are refused in a profile;
 3. tables merge recursively; scalars and arrays are replaced; `resolved_from_profile` lists come from the org
    profile only;
 4. schema defaults are filled (profile schema, then app schema);
@@ -1429,10 +1467,10 @@ def main(product: Product, argv: Sequence[str] | None = None, extra_commands: Se
 | `config [KEY]` | `--json`, `--github-output modules`, `--pyproject`, `--lock`, `--profile-path` | one item per line; tables as JSON. `config` and `profile show` find the checkout root as §15.CR1 point 4 says, with the §14 Stage 10 amendments (`pyproject.checkout_root`); `--lock` defaults to the root's `flake.lock` | 0/2/3 |
 | `profile show` | `--explain`, `--format toml\|json`, `--pyproject`, `--lock`, `--profile-path` | `[profile]`, `[modules]`, `[config]` (with `# <layer>` under `--explain`) | 0/2/3 |
 | `profile validate FILE` | `--templates DIR` | `"<file>: valid (extends <x>)"` | 0/2/3 |
-| `profile list` | — | built-ins with descriptions; `(recommended)` marks the newest | 0 |
+| `profile list` | — | `minimal` and each family's plain name, with descriptions (§4.4, §16.D) | 0 |
 | `data-path REL` | — | absolute path | 0/2 |
 | `pin-path INPUT` | `--lock`, `--writable` | directory | 0/2/3 |
-| `policy` | `--commit-msg-file F` \| `--pr`; `--major-free`; `--base-branch` | problems on stderr (`::error::` under Actions); `"<cli> policy: ok"` | 0/1/2 |
+| `policy` | `--commit-msg-file F` \| `--pr`; `--major-free` (an engine repository's own rules: no scheme, no product checks; `!` and `BREAKING CHANGE` accepted since §16.D); `--base-branch` | problems on stderr (`::error::` under Actions); `"<cli> policy: ok"` | 0/1/2 |
 | `ci <step>` | §8 | step text, plus `$GITHUB_OUTPUT` keys | 0/1/2/3 |
 | `sync` | `--write`\|`--check`, `--standards`, `--profile-path`, `--force`, `--dry-run`, `--skip-lock`, `--offline` (also `<PREFIX>_OFFLINE=1`), `--only PATH[,…]`, `--format text\|json\|github`, `--expect-rev`, `--phase all\|a\|b\|preflight` (hidden), plus `sync.add_arguments` (below) | §6.4. It acts on the checkout in the current directory; a directory whose config file is an outer checkout's (`pyproject.claimed_by`: `kit/` of a checkout keeping its table in `kit/pyproject.toml`) is refused, exit 2 "`<file>` belongs to the checkout at `<root>`: run `<sync_command>` there", in every `--format` | 0/1/2/3 |
 | `repo apply\|audit\|rollout\|doctor\|targets` | §7 | §7 | §7 |
@@ -2159,15 +2197,18 @@ each part arrives with the code it exercises, so a product building on an early 
 
 - `Product` builds (`__post_init__`).
 - Every core module is present. `modules.schema.json` defines exactly `modules.names`, each with `enable`.
-- The composed schemas load. Every built-in profile validates. `minimal` turns on only `modules.required`.
+- The composed schemas load. Every built-in profile a checkout names (`minimal`, each family's newest snapshot)
+  validates; every older snapshot file loads (§16.D). `minimal` turns on only `modules.required`.
+- The deprecation table (§16.D): each rename's new key is in the profile or app schema, and no rename is past its
+  window.
 - Every manifest fragment parses; every handler named is a core strategy name or in `product.handlers`; every
   template and `seed_template` exists in a root; every `uses` key resolves (`schema.node_at`).
 - Every env var the product names with the core's prefix rule starts with `env_prefix + "_"`.
 
 **Render part (stage 3, core PR 3):**
 
-- Every fixture: sync `--write --offline` then `--check` exits 0 under `minimal` and every `recommended@*`, and two
-  renders are byte-identical.
+- Every fixture: sync `--write --offline` then `--check` exits 0 under `minimal`, `recommended` (and
+  `deployment`, when shipped), and two renders are byte-identical. Older snapshots are not rendered (§16.D).
 - Every `seed_template` contains its entry's anchor.
 
 **CI part (stage 7, core PR 4):**
@@ -3310,3 +3351,73 @@ A product that wants its own wording ships `templates/claude-code/prek-pre-commi
 
 **Checks.** `tests/test_claude_code.py`; `lib.standards.check` puts shellcheck on PATH, and the suite runs it on
 the rendered script.
+
+### 16.D rolling channel and deprecations (G14)
+
+**Why.** Every Avunu repository follows one rolling release channel, as nixpkgs' unstable channel does: one
+`release` branch per repository, fast-forwarded to every tag; a major is a `feat!` commit that release-please bumps,
+with no new branch, no new profile range and no profile snapshot; a rename keeps a warning alias for a deprecation
+window of about three months, not tied to a major, and is then refused with a message naming its replacement
+(`mkRenamedOptionModule`, then `mkRemovedOptionModule`); and changed defaults are announced by sync, not frozen in
+snapshots. Before this the core's only rename support was `ci.arg_aliases`, for flags.
+
+**The deprecation table.** `Modules.renamed` (`Renamed(old, new, since)`, dotted key paths and a `YYYY-MM-DD`),
+`Modules.removed` (`Removed(key, message)`) and `Modules.deprecation_days` (default 90), with the core's own
+`config.CORE_RENAMED` and `config.CORE_REMOVED` (empty today) ahead of the product's.
+
+- `config.migrate(product, doc, label, *, strict=True)` returns the document with each renamed key moved to its new
+  key (creating tables on the way; a parent table the move leaves empty goes) and one warning per renamed key
+  used. A removed key, or an old key set beside its new one, is exit 2 (`ConfigError`), every one named with its
+  label and the removal's message. `strict=False` reads an old built-in snapshot: removed keys dropped, the new
+  name winning.
+- `resolve_doc` applies it to the app table and the org profile before `validate_app` and `validate_profile`, so an
+  old key is never refused as unknown; `profile validate` applies it to the file it checks. It does not apply to
+  the product's newest built-in snapshots: conformance validates those as shipped.
+- Warnings go to stderr as `<name>: warning: <file> [tool.<table>]: <old> is renamed to <new> (since <date>): set
+  <new> instead; the old name may be refused after <since + deprecation_days>` (an org profile's label is
+  `profile <source>`), once per key and label in a process (`config.warn`, `config._WARNED`). They are kept in
+  `Resolved.warnings`. `resolve_doc(..., quiet=True)` keeps them without printing; `engine.previous` and
+  `engine.history`, which resolve committed states, are quiet. `resolve_doc(..., where=...)` names the config file;
+  `resolve` passes its path relative to the root.
+- **The window.** `config.window_end(product, item)` is `since + deprecation_days`; `config.expired(product, today)`
+  lists the renames past it. An expired rename is a **conformance failure**, not a warning at product build time
+  and not a runtime change: the alias keeps working (and warning) in every release built from it, and the product's
+  own suite fails on the first run after the window, until the entry moves to `removed` with a message naming the
+  new key. `__post_init__` checks only the table's shape (§3.2), never the date, so no installed tool starts failing
+  on a calendar day. Conformance also refuses a rename whose new key neither the profile nor the app schema has.
+
+**Snapshot names** (§4.4). `minimal` and the families' plain names are the only built-ins a checkout names
+(`config.listed_names`, `profile list`). A named snapshot resolves to its family with a warning
+(`config.snapshot_lines`): each default that differs from the snapshot file and the `key = <old>` line that keeps
+it, or, when the product no longer ships the file, the warning alone. `Resolved.builtin` is the stem resolved,
+`Resolved.builtin_ref` the name asked for. `cfg["profile"]` stays the name as written, so templates that print it
+render unchanged bytes. Conformance validates and renders `minimal` and each family's newest snapshot; older files
+only have to load (`config.load_builtin`). The changed-defaults warning follows an org profile's `extends` too, and
+prints the keeping line instead of "pin profile = <snapshot>".
+
+**Majors.** `policy --major-free` (an engine repository's own rules) keeps its name and its other rules (no
+version scheme, no product checks, `--base-branch`), and no longer refuses `!` or `BREAKING CHANGE`; `Rules.no_bang`
+is gone. The flag is kept, not deprecated: every engine's `pr-policy` workflow and the `standards-pr-policy`
+action's `major-free` input pass it, and its remaining meaning is still right. A `VersionScheme` whose major is
+fixed (an app whose major follows the framework's, the stub's `stub-major`) still refuses `!`, `BREAKING CHANGE`
+and a `Release-As` with another major: that is the app's version contract, not a per-major branch.
+
+**`requires-<product>`** needs no change: `check_requires` takes any PEP 440 specifier, so a floor (`">=2.11"`) is
+enough, and nothing in the core recommends an upper bound.
+
+**Per-major assumptions, and what was done.**
+
+| Where | Assumption | Done |
+|---|---|---|
+| `Engine.release_branch` | was a `release-{major}` template | already gone: one branch, `__post_init__` refuses a `{…}` template (§3.2) |
+| An org profile reference ending `/v<N>` (`github:`, `gitlab:`) or `?ref=v<N>` (`git+https://`) | a per-major profile branch | `config.per_major_ref`/`per_major_line`: resolution warns ("per-major profile branches are retired and stop moving: follow /release (<ref>)"), so do `repo rollout --profile-to` and audit A10 (whose "behind" note could never fire on a frozen branch). Rewriting the ref is the product's sync (`sync.rollout_prepare`, G10) |
+| `repo rollout --profile-to latest` | `nix flake update standards-profile` follows the ref as written, so a `/v<N>` ref stays frozen | reported, not changed: the rewrite to `/release` is the product's (G10) |
+| `dev-shell.<engine>-url` (`Engine.url_key`) set to a frozen `release-<N>` | a checkout's own engine URL is left alone | reported, not changed; frappe's rollout leaves a frozen branch (`leave_frozen_release`) through G10's hook |
+| Skew rows (§9.4), `ci fast-forward`, rulesets (`release-branch.json`) | none: they name the one release branch | none |
+| `ci verdict`'s `update = "major"` rule field | Dependabot's semver-major of a dependency | none: a dependency's major, not a channel |
+| Built-in snapshots and `snapshot_at` | a snapshot per minor, chosen by the caller's version | kept as data (above) |
+
+**Tests.** `standards/tests/test_deprecations.py` (the table's shape, `migrate`, resolution of the table and the org
+profile, `quiet`, `profile validate`, the window and the conformance rows, named snapshots shipped and retired,
+`profile list`, an old snapshot that only loads, per-major references in resolution, audit and rollout);
+`test_profiles`, `test_config`, `test_compose`, `test_policy` updated.
