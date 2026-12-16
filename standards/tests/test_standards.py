@@ -437,7 +437,7 @@ class TestRetractionAfterACommit(ToggleCase):
 PLAIN_PROFILE = """schema = 1
 name = "plain"
 description = "recommended@1.0 as it is (a test fixture)"
-extends = "recommended@1.0"
+extends = "recommended"
 """
 
 # What the profile adds to turn python-lint and editorconfig off: nothing in the

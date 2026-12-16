@@ -1,10 +1,14 @@
 """The changed-defaults warning for a checkout on the floating ``recommended`` (or
-another family's plain name, ``deployment``).
+another family's plain name, ``deployment``), directly or through its org profile's
+``extends``.
 
 Plain ``recommended`` means the newest ``recommended@<minor>`` snapshot of the running
-product, and plain ``deployment`` the newest ``deployment@<minor>``. When an engine bump moves it to a newer snapshot, sync (and so ``repo
-rollout``) prints each value that changed and suggests pinning the old snapshot, so the
-bump PR says in its own log which defaults moved. Exit codes don't change.
+product, and plain ``deployment`` the newest ``deployment@<minor>``. There is one
+rolling channel (DESIGN §16.D): a snapshot is not something a checkout pins. When an
+engine bump moves the family to a newer snapshot, sync (and so ``repo rollout``) prints
+each default that changed and the line that keeps the old value, so the bump PR says in
+its own log which defaults moved. A value the org profile or the checkout's table sets
+is its own, and is left out. Exit codes don't change.
 
 The snapshot the checkout resolved to at ``HEAD`` is the newest one at or below the
 product version ``HEAD`` ran: the ``# vX.Y.Z`` comment of ``HEAD``'s caller workflows
@@ -84,26 +88,23 @@ def snapshot_at(
     return max(older, key=_snapshot_version) if older else None
 
 
-def _flat(doc: Any, prefix: str = "") -> dict[str, Any]:
-    if isinstance(doc, dict):
-        out: dict[str, Any] = {}
-        for key, value in doc.items():
-            if prefix == "" and key in ("name", "description", "schema"):
-                continue
-            out.update(_flat(value, f"{prefix}.{key}" if prefix else key))
-        return out
-    return {prefix: doc}
+def differences(product: Product, old: str, new: str) -> list[tuple[str, Any, Any]]:
+    """``(key, old, new)`` for each value two built-in snapshot files set differently."""
+    return config.differences(
+        config.load_builtin(product, old), config.load_builtin(product, new)
+    )
 
 
 def changes(product: Product, old: str, new: str) -> list[str]:
     """Each value that differs between two built-in snapshots, as ``key: old → new``."""
-    a = _flat(config.builtin_profile(product, old)[1])
-    b = _flat(config.builtin_profile(product, new)[1])
-    return [
-        f"{k}: {a.get(k)!r} → {b.get(k)!r}"
-        for k in sorted(set(a) | set(b))
-        if a.get(k) != b.get(k)
-    ]
+    return [f"{k}: {a!r} → {b!r}" for k, a, b in differences(product, old, new)]
+
+
+def _own(resolved: Any, key: str) -> bool:
+    """Whether the org profile or the checkout's table sets ``key`` (or a table above
+    it), so a changed default does not reach it."""
+    source = resolved.source(key) if resolved is not None else "default"
+    return source != "default" and not source.startswith("builtin:")
 
 
 def _not_newer(product: Product, at_head: Version) -> bool:
@@ -116,8 +117,10 @@ def _not_newer(product: Product, at_head: Version) -> bool:
 
 def warn_changed(product: Product, root: Path, plan: Any) -> list[str]:
     """Print (and return) the warning when ``recommended`` (or another family's plain
-    name) moved since ``HEAD``."""
-    family = plan.cfg.get("profile")
+    name), named by the checkout or its org profile's ``extends``, moved since
+    ``HEAD``."""
+    resolved = getattr(plan, "resolved", None)
+    family = getattr(resolved, "builtin_ref", "") or plan.cfg.get("profile")
     if family not in config.FAMILIES:
         return []
     at_head = head_version(product, root)
@@ -128,14 +131,25 @@ def warn_changed(product: Product, root: Path, plan: Any) -> list[str]:
     if old is None or old == new:
         return []
     identity = product.identity
+    diffs = [d for d in differences(product, old, new) if not _own(resolved, d[0])]
+    if not diffs:
+        return []
+    keep = config.keep_lines(diffs)
+    named = (
+        f'profile = "{family}"'
+        if plan.cfg.get("profile") == family
+        else f'the org profile\'s extends = "{family}"'
+    )
     lines = [
-        (
-            f'profile = "{family}" now resolves to {new} (it was {old} at HEAD);'
-            " changed defaults:"
-        ),
-        *(f"  {c}" for c in changes(product, old, new)),
-        f'pin profile = "{old}" in [tool.{identity.table}] to keep the old defaults',
+        f"{named} now resolves to {new} (it was {old} at HEAD); changed defaults:",
+        *(f"  {k}: {a!r} → {b!r}" for k, a, b in diffs),
     ]
+    if keep:
+        lines.append(
+            "to keep an old value, set it in the org profile or"
+            f" [tool.{identity.table}]:"
+        )
+        lines += [f"  {line}" for line in keep]
     for line in lines:
         print(f"{identity.name} sync: warning: {line}", file=sys.stderr)
     return lines

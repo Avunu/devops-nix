@@ -40,7 +40,7 @@ major = 16
 EXAMPLE_ORG = """schema = 1
 name = "example-org"
 description = "Example Org's standards (a test fixture)"
-extends = "recommended@1.0"
+extends = "recommended"
 
 [org]
 publisher = "Example Org"

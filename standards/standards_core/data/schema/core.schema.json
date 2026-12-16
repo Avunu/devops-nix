@@ -182,7 +182,7 @@
       "type": "string",
       "pattern": "^(minimal|recommended(@[0-9]+\\.[0-9]+)?|github:.+|gitlab:.+|git\\+https://.+|\\./[^/].*)$",
       "default": "minimal",
-      "description": "A built-in name (minimal, recommended or a snapshot recommended@<minor>), an org profile flake URL (github:, gitlab:, git+https://) or an in-repo profile ./<dir>. Absent means minimal."
+      "description": "A built-in name (minimal, recommended; a retired snapshot recommended@<minor> resolves to recommended with a warning), an org profile flake URL (github:, gitlab:, git+https://) or an in-repo profile ./<dir>. Absent means minimal."
     },
     "fleet-entry-core": {
       "type": "object",

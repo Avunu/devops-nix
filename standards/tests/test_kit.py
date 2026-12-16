@@ -281,7 +281,7 @@ class TestSyncFromKit(KitCase):
 KIT_ORG = """schema = 1
 name = "example-org"
 description = "Example Org's kit standards (a test fixture)"
-extends = "recommended@1.0"
+extends = "recommended"
 
 [org]
 publisher = "Example Org"

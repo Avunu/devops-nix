@@ -623,13 +623,19 @@ class TestProfileToInKit(RepoCase):
 
     def test_the_profile_line_in_kit_changes(self):
         code, out, err = run_cli(
-            KIT, "repo", "rollout", "--repo", K, "--profile-to", "github:example/p/v2"
+            KIT,
+            "repo",
+            "rollout",
+            "--repo",
+            K,
+            "--profile-to",
+            "github:example/p/release",
         )
         self.assertEqual(code, 0, err)
         self.assertIn("https://github.com/example/kit-bundle/pull/2", out)
         text = (self.root / "kit/pyproject.toml").read_text()
         self.assertTrue(text.startswith(BUNDLE_PYPROJECT), text)
-        self.assertIn('profile = "github:example/p/v2"\n', text)
+        self.assertIn('profile = "github:example/p/release"\n', text)
         self.assertFalse((self.root / "pyproject.toml").exists())
         self.assertIn(["nix", "flake", "update", "standards-profile"], self.commands)
 

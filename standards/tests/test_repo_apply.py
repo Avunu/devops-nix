@@ -14,7 +14,7 @@ from standards_core.commands.repo import apply, targets
 
 PROFILE = """schema = 1
 name = "example-org"
-extends = "recommended@1.0"
+extends = "recommended"
 
 [repo-policy]
 enable = true

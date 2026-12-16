@@ -43,7 +43,7 @@ reason = "Kept for old kiosk bundles"
 ORG_PROFILE = """\
 schema = 1
 name = "example-org"
-extends = "recommended@1.0"
+extends = "recommended"
 
 [org]
 publisher = "Example Org"
@@ -124,10 +124,18 @@ class TestResolve(unittest.TestCase):
         self.assertEqual(plain.profile, pinned.profile)
         self.assertEqual(plain.profile["name"], "recommended@1.0")
 
-    def test_unknown_snapshot_is_exit_2(self):
-        code, message = code_of(lambda: self.resolve(profile="recommended@9.9"))
+    def test_unshipped_snapshot_resolves_to_the_family(self):
+        r = self.resolve(profile="recommended@9.9")
+        self.assertEqual(r.profile["name"], "recommended@1.0")
+        self.assertEqual(r.builtin_ref, "recommended@9.9")
+        self.assertEqual(len(r.warnings), 1)
+        self.assertIn('"recommended@9.9" names a frozen snapshot', r.warnings[0])
+        self.assertIn("recommended@9.9 is not shipped", r.warnings[0])
+
+    def test_unknown_builtin_is_exit_2(self):
+        code, message = code_of(lambda: self.resolve(profile="recommended@x"))
         self.assertEqual(code, 2)
-        self.assertIn("recommended@9.9", message)
+        self.assertIn("recommended@x", message)
 
     def test_merge_order(self):
         r = self.resolve(
@@ -415,7 +423,7 @@ class TestResolve(unittest.TestCase):
         profile = self.root / ".standards-profile" / "profile.toml"
         # One major past this product, so the range is never met.
         unmet = f">={int(STUB.identity.version.split('.')[0]) + 1}"
-        line = 'extends = "recommended@1.0"\n'
+        line = 'extends = "recommended"\n'
         profile.write_text(
             ORG_PROFILE.replace(line, f'{line}requires-stub-nix = "{unmet}"\n')
         )
@@ -438,7 +446,7 @@ class TestResolve(unittest.TestCase):
 
     def test_org_profile_rules(self):
         profile = self.root / ".standards-profile" / "profile.toml"
-        profile.write_text(ORG_PROFILE.replace('extends = "recommended@1.0"\n', ""))
+        profile.write_text(ORG_PROFILE.replace('extends = "recommended"\n', ""))
         code, message = code_of(lambda: self.resolve(profile="./.standards-profile"))
         self.assertIn("extends is required", message)
         self.assertEqual(code_of(lambda: self.resolve(profile="./missing"))[0], 2)
