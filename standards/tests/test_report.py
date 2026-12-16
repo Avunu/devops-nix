@@ -33,6 +33,16 @@ class TestReport(unittest.TestCase):
         self.assertEqual(render([], "text", 0), "stub-nix: clean\n")
         self.assertEqual(render([], "text", 0, product=KIT), "kit-nix: clean\n")
 
+    def test_the_drift_count_counts_paths(self):
+        """Two findings on one file (a whole-file difference and a skew row) are one
+        drifted file."""
+        two = [*FINDINGS, Finding("ci.yml", "skew", "pins an old engine", "")]
+        out = render([*two, Finding("b.toml", "whole", "differs", "")], "text", 1)
+        self.assertTrue(
+            out.endswith("stub-nix: 2 file(s) drifted — run `stub-init --sync`\n")
+        )
+        self.assertIn("stub-nix: 1 file(s) drifted", render(two, "github", 1))
+
     def test_github(self):
         self.assertIn("::error file=ci.yml::differs", render(FINDINGS, "github", 1))
         self.assertEqual(render([], "github", 0), "stub-nix: clean\n")

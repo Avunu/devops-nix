@@ -125,7 +125,8 @@ def render(
         out += [annotation(f) for f in findings]
     else:
         out += text
-    drifted = len(findings)
+    # One file can have several findings (a whole-file difference and a skew row).
+    drifted = len({f.path for f in findings})
     if drifted:
         out.append(
             f"{identity.name}: {drifted} file(s) drifted — run `{identity.sync_command}`"
