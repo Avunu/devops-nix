@@ -64,7 +64,10 @@ excerpt="$(mktemp)"
       echo "The step failed before it wrote anything to its log; the run has the rest."
     elif grep -q '^error:' "$clean"; then
       echo "Nix failed before building anything; the error:"
-      awk '/^error:/ { p = 1 } p' "$clean" | head -n "$TAIL" >"$excerpt"
+      # Not `| head`: head closes the pipe after $TAIL lines, awk is still writing a
+      # long log, and the SIGPIPE (exit 141) fails the step under pipefail before it
+      # writes the report.
+      awk -v max="$TAIL" '/^error:/ { p = 1 } p && n < max { print; n++ }' "$clean" >"$excerpt"
     else
       echo "The step failed; the last $TAIL lines of its output:"
       tail -n "$TAIL" "$clean" >"$excerpt"
