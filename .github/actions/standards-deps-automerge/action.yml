@@ -71,6 +71,14 @@ inputs:
       The event's head by default; a job that pushes to the pull request first (a
       relock) passes the commit it pushed.
     default: ${{ github.event.pull_request.head.sha }}
+  locks:
+    description: >-
+      For a nix update the relock found nothing to do for (`relock: empty`), `ci
+      verify-relock`'s decision on the pull request's lock files against its
+      merge-base: then it auto-merges only on `ok`, and an empty decision is held for
+      review. `unset` (the default) passes nothing: an empty relock auto-merges as
+      before.
+    default: unset
 
 outputs:
   result:
@@ -108,6 +116,7 @@ runs:
         NAMES: ${{ steps.meta.outputs.dependency-names }}
         DIRECTORY: ${{ steps.meta.outputs.directory }}
         HEAD_SHA: ${{ inputs.head-sha }}
+        LOCKS: ${{ inputs.locks }}
       run: |
         set -euo pipefail
         [[ "$CLI" =~ ^[a-z][a-z0-9-]*$ ]] || {
@@ -136,5 +145,21 @@ runs:
         if [ -n "$RELOCK" ]; then
           args+=(--relock "$RELOCK")
           [ -z "$MOVED" ] || args+=(--moved "$MOVED")
+        fi
+        if [ "$LOCKS" != unset ]; then
+          case "$LOCKS" in
+            "" | ok | needs-review) ;;
+            *)
+              echo "::error title=standards-deps-automerge::locks must be unset, empty, ok or needs-review, not '$LOCKS'"
+              exit 1
+              ;;
+          esac
+          # A CLI built on an older standards-core refuses the option (exit 2).
+          usage="$("$CLI" ci automerge --help 2>/dev/null || true)"
+          if [[ "$usage" == *--locks* ]]; then
+            args+=(--locks "$LOCKS")
+          else
+            echo "::warning title=standards-deps-automerge::$CLI ci automerge takes no --locks: an empty relock auto-merges without the lock check"
+          fi
         fi
         "$CLI" "${args[@]}"

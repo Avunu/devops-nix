@@ -1,6 +1,7 @@
 """The built-in profiles (DESIGN §4.4), the changed-defaults warning, and ``profile
 show|list``."""
 
+import dataclasses
 import json
 import subprocess
 import tempfile
@@ -15,6 +16,10 @@ from support import KIT, STUB, git, product_copy, run_cli
 from standards_core.common import config, schema
 from standards_core.common.data import data_path
 from standards_core.scaffold import defaults
+
+# The running product a release after the v1.0.3 that HEAD's callers name: the
+# warning compares only when the running product is the newer (DESIGN §16.A, G9).
+NEWER = dataclasses.replace(STUB.identity, version="1.1.0")
 
 
 def load(product, stem):
@@ -115,7 +120,7 @@ line-length = 100
 class TestChangedDefaults(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.product = product_copy(STUB, Path(self.tmp.name))
+        self.product = product_copy(STUB, Path(self.tmp.name), identity=NEWER)
         profiles = self.product.data_root / "profiles"
         (profiles / "recommended@1.1.toml").write_text(SNAPSHOT_1_1)
 
@@ -169,6 +174,33 @@ class TestChangedDefaults(unittest.TestCase):
         pinned = SimpleNamespace(cfg={"profile": "recommended@1.0"})
         self.assertEqual(defaults.warn_changed(self.product, root, pinned), [])
 
+    def test_no_warning_unless_the_running_product_is_newer(self):
+        """A snapshot can ship before the release that bumps the version: HEAD at the
+        running version, or a newer one, says nothing."""
+        root = Path(self.tmp.name) / "unit"
+        (root / ".github" / "workflows").mkdir(parents=True)
+        git(root, "init", "-q")
+        plan = SimpleNamespace(cfg={"profile": "recommended"})
+        (root / ".github" / "workflows" / "ci.yml").write_text(
+            "jobs:\n  lint:\n    uses: example/stub-nix/.github/workflows/"
+            f"stub-lint.yml@{'a' * 40} # v1.0.3\n"
+        )
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "ci")
+        for running, warns in (
+            ("1.0.3", False),
+            ("1.0.2", False),
+            ("1.0.4", True),
+            ("not-a-version", True),
+        ):
+            with self.subTest(running=running):
+                product = dataclasses.replace(
+                    self.product,
+                    identity=dataclasses.replace(NEWER, version=running),
+                )
+                lines = defaults.warn_changed(product, root, plan)
+                self.assertEqual(bool(lines), warns, lines)
+
 
 def deployment_snapshot(releases: bool = False) -> str:
     """The stub's ``recommended@1.0`` as a deployment project's snapshot: the same
@@ -188,7 +220,7 @@ class TestDeploymentProfiles(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.product = product_copy(STUB, Path(self.tmp.name))
+        self.product = product_copy(STUB, Path(self.tmp.name), identity=NEWER)
         profiles = self.product.data_root / "profiles"
         (profiles / "deployment@1.0.toml").write_text(deployment_snapshot())
 

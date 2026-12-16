@@ -40,10 +40,21 @@ the core ships so far (DESIGN §12: stages 3, 4 and 8):
   command modules, sorted by module name) and its sync flags (``sync.add_arguments``
   after ``--only``): ``<cli> --help`` and the ``--help`` of every core command and
   subcommand frappe has, byte for byte. ``repo --help`` is compared without the core's
-  new ``targets`` line and ``ci --help`` without its new ``bump`` line. The ``ci``
-  steps take new flags (``--engine-repo``, ``--param``, ``--set``), so for each step
-  frappe has the comparison is that the core has it and accepts every one of frappe's
-  flags (through ``ci.arg_aliases``), the contract its reusable workflows need.
+  new ``targets`` line and ``ci --help`` without its new ``bump`` and
+  ``apply-relock-patch`` lines. frappe's own ``ci`` steps (``relock-doctypes``,
+  ``verify-rollout-patch``, ``rollout-contract``) are registered through
+  ``ci.extra_steps``, each a stand-in copied from frappe's parser and placed after the
+  step frappe lists before it, so ``ci --help`` checks the seam places them as frappe
+  does. The ``ci`` steps take new flags (``--engine-repo``, ``--param``, ``--set``), so
+  for each step frappe has the comparison is that the product has it and accepts every
+  one of frappe's flags (through ``ci.arg_aliases``, ``--pilot-assets`` as the constant
+  alias ``--dispatch-after assets.yml``), the contract its reusable workflows need.
+
+- **auto-merge** (DESIGN §16.A): ``verdict.decide`` with frappe's decision table (§8.3)
+  against frappe-nix-tools' ``verdict.decide`` over a matrix of fetch-metadata outputs,
+  under both policies and with and without the engine repository; ``nix_verdict`` with
+  ``locks``; and ``automerge.apply``/``hold`` on both sides against one fake GitHub:
+  the ``gh`` calls (comment texts included), what they print, and the errors.
 
 It prints one line per comparison and exits 1 when any differs.
 """
@@ -497,10 +508,8 @@ FRAPPE_ARG_ALIASES = {
     "--frappe-nix-repo": "--engine-repo",
     "--docs-patterns": "--param docs-patterns",
     "--frappe-major": "--set frappe-major",
+    "--pilot-assets": "--dispatch-after assets.yml",
 }
-# frappe-nix's ci flags with no alias form, which its shims rewrite when it migrates
-# (DESIGN §14, stage 7): `--pilot-assets` is `--dispatch-after assets.yml`.
-FRAPPE_CI_FLAGS_REPLACED = {"fast-forward": {"--pilot-assets"}}
 # The core's sync flags around which frappe-nix adds its own (DESIGN §6.2).
 FRAPPE_SYNC_FLAGS = ("--init-listing", "--frappe-version", "--site")
 
@@ -522,6 +531,38 @@ def _walk(parser: argparse.ArgumentParser, prefix: str = ""):
         path = f"{prefix} {name}".strip()
         yield path, child, summaries.get(name)
         yield from _walk(child, path)
+
+
+def frappe_ci_steps(frappe_parser: argparse.ArgumentParser) -> tuple:
+    """frappe's ``ci`` steps the core does not have, as ``ci.extra_steps``: each a
+    stand-in with a copy of frappe's parser (its description, flags and command-list
+    line), placed after the step frappe lists before it."""
+    from standards_core.ci import CORE_STEPS
+    from standards_core.commands import CiStep
+
+    ci = _subparsers(_subparsers(frappe_parser).choices["ci"])
+    summaries = {pseudo.dest: pseudo.help for pseudo in ci._choices_actions}
+    names = list(ci.choices)
+    steps = []
+    for i, name in enumerate(names):
+        if name in CORE_STEPS:
+            continue
+        source = ci.choices[name]
+
+        def register(sub, _product, name=name, source=source):
+            q = sub.add_parser(
+                name,
+                help=summaries.get(name),
+                description=source.description,
+                formatter_class=source.formatter_class,
+            )
+            for action in source._actions:
+                if not isinstance(action, argparse._HelpAction):
+                    q._add_action(copy.copy(action))
+            q.set_defaults(func=source.get_default("func"))
+
+        steps.append(CiStep(name, register, after=names[i - 1] if i else ""))
+    return tuple(steps)
 
 
 def frappe_help_product(product):
@@ -548,7 +589,11 @@ def frappe_help_product(product):
     product = dataclasses.replace(
         product,
         sync=dataclasses.replace(product.sync, add_arguments=add_arguments),
-        ci=dataclasses.replace(product.ci, arg_aliases=FRAPPE_ARG_ALIASES),
+        ci=dataclasses.replace(
+            product.ci,
+            arg_aliases=FRAPPE_ARG_ALIASES,
+            extra_steps=frappe_ci_steps(frappe_parser),
+        ),
     )
 
     core_names = {c.name for c in CORE_COMMANDS}
@@ -637,14 +682,11 @@ def help_texts(results: Results, product) -> None:
             core_ci = _subparsers(_subparsers(core).choices["ci"]).choices
             step = path.split()[1]
             if step not in core_ci:
-                results.same(f"ci {step}: a core step", None, step)
+                results.same(f"ci {step}: a step", None, step)
                 continue
             frappe_flags = sorted(f for a in _sub._actions for f in a.option_strings)
-            replaced = FRAPPE_CI_FLAGS_REPLACED.get(step, set())
             missing = [
-                f
-                for f in frappe_flags
-                if f not in core_ci[step]._option_string_actions and f not in replaced
+                f for f in frappe_flags if f not in core_ci[step]._option_string_actions
             ]
             results.same(f"ci {step}: frappe's flags accepted", missing, [])
             continue
@@ -652,8 +694,254 @@ def help_texts(results: Results, product) -> None:
         if path == "repo":
             text_c = _without(text_c, "targets")
         if path == "ci":
-            text_c = _without(text_c, "bump")
+            text_c = _without(_without(text_c, "bump"), "apply-relock-patch")
         results.same(f"{path} --help", text_c, text_f)
+
+
+# frappe-nix's §4.5 decision table as the core's rules (DESIGN §8.3, §16.A G5).
+FRAPPE_ENGINE_REPO = "Avunu/frappe-nix"
+FRAPPE_METADATA = (
+    # (ecosystem, update type, group, dependency names, directory)
+    (
+        "github_actions",
+        "version-update:semver-minor",
+        "actions",
+        "actions/checkout",
+        "/",
+    ),
+    ("github_actions", "", "", "Avunu/frappe-nix", "/"),
+    (
+        "github_actions",
+        "version-update:semver-patch",
+        "actions",
+        "avunu/frappe-nix/.github/workflows/app-lint.yml, Avunu/frappe-nix",
+        "/",
+    ),
+    (
+        "github_actions",
+        "version-update:semver-patch",
+        "actions",
+        "Avunu/frappe-nix/.github/workflows/app-lint.yml, actions/checkout",
+        "/",
+    ),
+    ("github_actions", "", "pilot", "frappe/pilot/.github/workflows/assets.yml", "/"),
+    ("github_actions", "", "", "Avunu/frappe-nix-fork", "/"),
+    ("github_actions", "", "", "", "/"),
+    ("npm_and_yarn", "version-update:semver-minor", "toolchain", "oxlint", "/"),
+    ("npm_and_yarn", "version-update:semver-major", "", "typescript", "/"),
+    ("npm_and_yarn", "", "frontend", "vue", "/frontend"),
+    ("npm_and_yarn", "version-update:semver-patch", "docs", "vitepress", "docs-site/"),
+    ("uv", "version-update:semver-patch", "tools", "ruff", "/tools"),
+    ("uv", "version-update:semver-major", "", "semgrep", "/tools"),
+    ("uv", "", "", "ruff", "/"),
+    ("pre_commit", "", "hooks", "https://github.com/pre-commit/hooks", "/"),
+    ("pre_commit", "", "test-utils", "https://github.com/x/y", "/"),
+    ("pre_commit", "", "", "https://github.com/agritheory/test_utils", "/"),
+    ("pre_commit", "", "", "https://github.com/x/y", "/"),
+    ("pre_commit", "", "", "", "/"),
+    ("nix", "", "flake-inputs", "nixpkgs", "/"),
+    ("nix", "", "", "frappe-nix", "/"),
+    ("nix", "", "", "nixpkgs, standards-profile", "/"),
+    ("submodules", "", "", "vendor/lib", "/"),
+    ("cargo", "version-update:semver-patch", "", "serde", "/"),
+)
+
+
+def frappe_decision_table() -> tuple:
+    from standards_core.ci.verdict import DecisionRule
+
+    return (
+        DecisionRule("github_actions", "close", names=("$engine",), every_name=True),
+        DecisionRule("github_actions", "review", sticky=True),
+        DecisionRule("npm_and_yarn", "review", directories=("/docs-site",)),
+        DecisionRule("npm_and_yarn", "auto", update="minor-patch"),
+        DecisionRule("uv", "auto", update="minor-patch"),
+        DecisionRule("pre_commit", "review", groups=("test-utils",)),
+        DecisionRule("pre_commit", "review", names=("*agritheory/test_utils*",)),
+        DecisionRule("pre_commit", "auto", groups=("hooks",)),
+        DecisionRule("pre_commit", "auto", ungrouped_named=True),
+        DecisionRule("nix", "close", names=("$rollout-inputs",)),
+        DecisionRule("nix", "relock"),
+        DecisionRule("submodules", "auto"),
+    )
+
+
+class _Recorder:
+    """One fake GitHub for both products: REST answers from ``routes``, ``gh`` answers
+    by argv prefix from ``answers``; every ``gh`` call is recorded."""
+
+    def __init__(self, base, routes=None, answers=None):
+        class Fake(base):
+            def request(inner, method, endpoint, body=None, paginate=False):
+                answer = (routes or {}).get((method, endpoint))
+                if answer is None:
+                    raise self.error(f"no route for {method} {endpoint}", 404)
+                return 200, answer
+
+            def cli(inner, *args):
+                self.calls.append(args)
+                for prefix, result in (answers or {}).items():
+                    if args[: len(prefix)] == prefix:
+                        return self.result(*result)
+                return self.result(0, "", "")
+
+        self.transport = Fake()
+        self.calls: list[tuple[str, ...]] = []
+
+
+def _automerge_run(github, fn, routes=None, answers=None):
+    """``fn()`` against a fake GitHub on ``github``: (calls, printed, error)."""
+    rec = _Recorder(github.Transport, routes, answers)
+    rec.error = github.GitHubError
+    rec.result = github.Result
+    previous = github.use(rec.transport)
+    out = io.StringIO()
+    error = None
+    try:
+        with contextlib.redirect_stdout(out):
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001 — compared, not handled
+                error = f"{type(e).__name__}: {e}"
+    finally:
+        github.use(previous)
+    return rec.calls, out.getvalue(), error
+
+
+def automerge_parity(results: Results, product) -> None:
+    from frappe_nix_tools.ci import automerge as frappe_automerge
+    from frappe_nix_tools.ci import verdict as frappe_verdict
+    from frappe_nix_tools.common import github as frappe_github
+    from standards_core.ci import automerge, verdict
+    from standards_core.common import github
+
+    # The engine input names frappe's rollout inputs and its pins' comment.
+    product = dataclasses.replace(
+        product,
+        engine=dataclasses.replace(product.engine, flake_input="frappe-nix"),
+        ci=dataclasses.replace(product.ci, decision_table=frappe_decision_table()),
+    )
+    docs = ["frappe/docs-*"]
+    for meta in FRAPPE_METADATA:
+        core, frappe = [], []
+        for policy in verdict.POLICIES:
+            for engine in ("", FRAPPE_ENGINE_REPO):
+                eco, update, group, names, directory = meta
+                core.append(
+                    verdict.decide(
+                        product, eco, update, group, names, directory,
+                        params={"docs-patterns": docs}, engine_repo=engine,
+                        policy=policy,
+                    )
+                )  # fmt: skip
+                frappe.append(
+                    frappe_verdict.decide(
+                        eco, update, group, names, directory, docs, engine, policy
+                    )
+                )
+        results.same(f"verdict {' | '.join(meta)}", core, frappe)
+    for state in ("empty", "patch", "rollout-input-moved", ""):
+        for locks in ("", "ok", "needs-review"):
+            results.same(
+                f"nix_verdict {state or '-'} locks={locks or '-'}",
+                verdict.nix_verdict(state, locks),
+                frappe_verdict.nix_verdict(state, locks),
+            )
+
+    pr, repo, gates = "https://github.com/o/r/pull/7", "o/r", ["lint", "test"]
+    protected = {
+        ("GET", f"repos/{repo}/rules/branches/develop"): [
+            {
+                "type": "required_status_checks",
+                "parameters": {
+                    "required_status_checks": [{"context": f"ci / {g}"} for g in gates]
+                },
+            }
+        ],
+        ("GET", f"repos/{repo}/branches/develop"): {"protected": False},
+    }
+    refused = {("pr", "merge", "--disable-auto"): (1, "", "forbidden")}
+    on = {("pr", "view"): (0, json.dumps({"autoMergeRequest": {"m": 1}}), "")}
+    off = {("pr", "view"): (0, json.dumps({"autoMergeRequest": None}), "")}
+    common = {
+        "pr_url": pr,
+        "repo": repo,
+        "integration": "develop",
+        "gates": gates,
+        "merge_method": "squash",
+    }
+    pins = ["Avunu/frappe-nix/.github/workflows/app-lint.yml"]
+    cases = {
+        "review": ({"decision": "review"}, {}, {}),
+        "auto, protected": ({"decision": "auto", "head_sha": "a" * 40}, protected, {}),
+        "auto, unprotected": ({"decision": "auto"}, {}, {}),
+        "auto, merge refused": (
+            {"decision": "auto"},
+            protected,
+            {("pr", "merge", "--auto"): (1, "", "not allowed")},
+        ),
+        "relock empty, locks ok": (
+            {"decision": "relock", "relock_state": "empty", "locks": "ok"},
+            protected,
+            {},
+        ),
+        "relock empty, locks needs-review": (
+            {"decision": "relock", "relock_state": "empty", "locks": "needs-review"},
+            protected,
+            {},
+        ),
+        "relock patch": ({"decision": "relock", "relock_state": "patch"}, {}, {}),
+        "close nix": (
+            {"decision": "close", "ecosystem": "nix", "moved": ["frappe-nix"]},
+            {},
+            {},
+        ),
+        "close nix, nothing named": ({"decision": "close", "ecosystem": "nix"}, {}, {}),
+        "close engine pins": (
+            {"decision": "close", "ecosystem": "github_actions", "moved": pins},
+            {},
+            {},
+        ),
+        "close engine pins, nothing named": (
+            {"decision": "close", "ecosystem": "github_actions"},
+            {},
+            {},
+        ),
+        "review, disarm refused, off": ({"decision": "review"}, {}, {**refused, **off}),
+        "review, disarm refused, on": ({"decision": "review"}, {}, {**refused, **on}),
+    }
+    for label, (kwargs, routes, answers) in cases.items():
+        kwargs = {**common, **kwargs}
+        decision = kwargs.pop("decision")
+        core = _automerge_run(
+            github,
+            lambda d=decision, k=kwargs: automerge.apply(product, d, **k),
+            routes,
+            answers,
+        )
+        frappe = _automerge_run(
+            frappe_github,
+            lambda d=decision, k=kwargs: frappe_automerge.apply(d, **k),
+            routes,
+            answers,
+        )
+        results.same(f"automerge {label}", core, frappe)
+    for answers in ({}, {**refused, **on}):
+        results.same(
+            f"hold{' (disarm refused)' if answers else ''}",
+            _automerge_run(
+                github,
+                lambda: automerge.hold(product, pr, repo, "a reason"),
+                {},
+                answers,
+            ),
+            _automerge_run(
+                frappe_github,
+                lambda: frappe_automerge.hold(pr, repo, "a reason"),
+                {},
+                answers,
+            ),
+        )
 
 
 def main(argv: list[str]) -> int:
@@ -676,6 +964,7 @@ def main(argv: list[str]) -> int:
     reports(results, product)
     repo_policy(results, product)
     help_texts(results, product)
+    automerge_parity(results, product)
     with tempfile.TemporaryDirectory() as tmp:
         commands(results, product, Path(tmp))
         first_opt_in(results, product, Path(tmp))

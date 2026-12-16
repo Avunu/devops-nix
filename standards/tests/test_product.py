@@ -302,7 +302,7 @@ class TestPostInitRules(unittest.TestCase):
         self.refused(
             "does not start with --", ci=CiConfig(arg_aliases={"old": "--new"})
         )
-        for value in ("new", "--param  x", "--set a b", "--Bad", "-x"):
+        for value in ("new", "--param  x", "--set a b", "--set a=b", "--Bad", "-x"):
             with self.subTest(value=value):
                 self.refused(
                     "ci.arg_aliases", ci=CiConfig(arg_aliases={"--old": value})
@@ -313,6 +313,7 @@ class TestPostInitRules(unittest.TestCase):
                     "--a": "--b",
                     "--c": "--param docs-patterns",
                     "--d": "--set x",
+                    "--e": "--dispatch-after assets.yml",
                 }
             )
         )

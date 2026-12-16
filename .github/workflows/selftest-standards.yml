@@ -144,7 +144,9 @@ jobs:
             fi
           done <<'EOF'
           auto|--ecosystem github_actions --dependency-names actions/checkout
-          review|--ecosystem github_actions --dependency-names example/stub-nix --engine-repo example/stub-nix
+          close|--ecosystem github_actions --dependency-names example/stub-nix --engine-repo example/stub-nix
+          close|--ecosystem github_actions --dependency-names example/stub-nix/.github/workflows/check.yml --engine-repo example/stub-nix
+          review|--ecosystem github_actions --dependency-names example/stub-nix,actions/checkout --engine-repo example/stub-nix
           auto|--ecosystem github_actions --dependency-group actions --dependency-names a/b,c/d
           review|--ecosystem github_actions --dependency-group pilot --dependency-names example/pilot-x
           review|--ecosystem github_actions --dependency-names foo/docs-action --param 'docs-patterns=["foo/docs-*"]'
