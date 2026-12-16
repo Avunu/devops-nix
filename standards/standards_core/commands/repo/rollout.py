@@ -11,13 +11,33 @@ callers: the bump rewrites the caller workflows' ``uses:`` SHAs, which a
     <the product's rollout steps>               # its relock, say
     nix run --no-pure-eval .#<init app> -- --sync
 
-then a commit ``chore(deps): <engine input> vX.Y.Z`` (or ``chore(deps): standards
-profile <short rev>``, or both in one subject), a push of
-``standards/<engine input>-vX.Y.Z`` (or ``standards/profile-<short rev>``), a pull
-request against the integration branch, and, unless ``--no-auto-merge``,
-``gh pr merge --auto --<first of repo-policy.merge-methods>``. A repository whose
-``profile`` is a built-in is skipped by ``--profile-to``. ``--dry-run`` prints each
-repository's plan and runs nothing.
+With ``--to``, the product's ``sync.rollout_prepare`` edits the clone first (a flake
+that follows a branch that no longer moves, say). The ``nix`` commands run the
+repository's own code, so they get an environment without ``GH_TOKEN``,
+``GITHUB_TOKEN`` or any other ``*_TOKEN``, ``*_KEY``, ``*_SECRET`` or ``*_PASSWORD``
+variable (nor ``SSH_AUTH_SOCK``), and ``GH_CONFIG_DIR`` points at an empty directory:
+``gh``'s stored login is not theirs to use. git runs none of the clone's hooks after
+them.
+
+By hand, the result is a commit ``chore(deps): <engine input> vX.Y.Z`` (or
+``chore(deps): standards profile <short rev>``, or both in one subject) on the one
+branch ``standards/<engine input>`` (``standards/profile-<short rev>`` for a profile
+alone), pushed with ``--force-with-lease`` to the head it saw, a pull request against
+the integration branch (edited when it is open already), the old per-release
+``standards/<engine input>-v*`` pull requests closed, and, unless ``--no-auto-merge``,
+auto-merge under the safety rule (``<cli> ci enable-automerge``): only when the
+integration branch requires every enabled gate, else the label ``needs-review``. A
+branch that has a commit by anyone but the rollout (a ``chore(deps): <engine input>``
+commit by you, or by the bot the engine's rollout workflow commits as: its ``env.BOT``,
+read from the locked engine repository at ``--to``, ``ci.rollout_workflow``) is left
+alone, with a comment on its pull request, while that pull request is open or no pull
+request holds those commits. Once its latest pull request is merged or closed and the
+branch is still that pull request's head, the branch is stale and the next rollout
+replaces it. An auto-merge an earlier run enabled is turned off before the push (GitHub
+keeps it on across one), and auto-merge is enabled only for the commit pushed (``gh pr
+merge --match-head-commit``); with ``--no-auto-merge``, or when the safety rule fails,
+it stays off. A repository whose ``profile`` is a built-in is skipped by
+``--profile-to``. ``--dry-run`` prints each repository's plan and runs nothing.
 
 ``--emit-patch DIR`` (with one ``--repo``, ``--to`` and ``--base <sha>``) is the plan
 job of an engine's release-driven rollout workflow: it checks out exactly ``--base``,
@@ -43,6 +63,7 @@ usage error.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -53,6 +74,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from standards_core.ci import rolloutpatch
 from standards_core.commands import help_text
 from standards_core.commands.repo import targets
 from standards_core.common import flakelock, github, pyproject, repoconfig
@@ -71,6 +93,7 @@ if TYPE_CHECKING:
 
 _VERSION = re.compile(r"^v\d+\.\d+\.\d+$")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
+_BOT = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*\[bot\]")
 _HEADER = re.compile(r"^\s*\[")
 
 # The environment the repository's own code (its flake, the rollout steps, sync) never
@@ -219,21 +242,23 @@ def _org_profile(rc: RepoConfig) -> bool:
 def plan(
     product: Product, rc: RepoConfig, to: str | None, profile_to: str | None
 ) -> tuple[list[list[str]], str, str]:
-    """The commands, the commit subject and the branch for one checkout."""
+    """The commands, the commit subject and the branch (``standards/<branch>``) for one
+    checkout."""
     engine = product.engine
     cmds: list[list[str]] = []
-    subjects, branches = [], []
+    subjects = []
+    branch = ""
     if to:
         cmds.append(["nix", "flake", "update", engine.flake_input])
         subjects.append(f"{engine.flake_input} {to}")
-        branches.append(f"{engine.flake_input}-{to}")
+        branch = rolloutpatch.branch(product).removeprefix("standards/")
     if profile_to and _org_profile(rc):
         cmds.append(["nix", "flake", "update", flakelock.PROFILE_INPUT])
     cmds += [list(step) for step in product.sync.rollout_steps]
     cmds.append(
         ["nix", "run", "--no-pure-eval", f".#{engine.init_app}", "--", "--sync"]
     )
-    return cmds, "; ".join(subjects), "-".join(branches)
+    return cmds, "; ".join(subjects), branch
 
 
 # --- --emit-patch (the rollout workflow's plan job) -----------------------------------
@@ -315,7 +340,200 @@ def emit_patch(product: Product, r: str, args: argparse.Namespace) -> str:
 # --- by hand ---------------------------------------------------------------------------
 
 
+def rollout_bot(product: Product, locked: dict, ref: str) -> str:
+    """The bot the engine's rollout workflow commits as (its ``env.BOT``, a ``[bot]``
+    login) in the repository ``locked`` names, at ``ref``; "" when the product names no
+    workflow or it cannot be read, so that only your own commits count as the
+    rollout's."""
+    import yaml
+
+    workflow_path = product.ci.rollout_workflow
+    if not workflow_path:
+        return ""
+    owner, repo = locked.get("owner"), locked.get("repo")
+    endpoint = f"repos/{owner}/{repo}/contents/{workflow_path}?ref={ref}"
+    try:
+        doc = github.get_or_none(endpoint) or {}
+        workflow = yaml.safe_load(base64.b64decode(doc.get("content", "")).decode())
+    except (github.GitHubError, ValueError, UnicodeDecodeError, yaml.YAMLError):
+        return ""
+    env = workflow.get("env") if isinstance(workflow, dict) else None
+    bot = env.get("BOT") if isinstance(env, dict) else None
+    return bot if isinstance(bot, str) and _BOT.fullmatch(bot) else ""
+
+
+def remote_head(root: Path, head: str) -> str:
+    """The SHA ``origin``'s ``head`` branch points at, or "" when there is none."""
+    out = sh(git_safe("ls-remote", "origin", f"refs/heads/{head}"), root)
+    return out.split()[0] if out.strip() else ""
+
+
+def foreign_commits(
+    product: Product, root: Path, head: str, integration: str, own_email: str, bot: str
+) -> list[str]:
+    """The authors and committers of the commits on ``origin``'s ``head`` that the
+    integration branch lacks, other than the rollout's: a ``chore(deps): <engine>``
+    commit both authored and committed by exactly ``bot`` (``rollout_bot``) or by
+    ``own_email`` (this command run by hand). Any other bot's commit is foreign,
+    whatever its subject, and so is a rollout commit someone else amended or rebased
+    (its committer)."""
+
+    def own(name: str, email: str) -> bool:
+        return (bool(bot) and name == bot) or (bool(own_email) and email == own_email)
+
+    ref = f"refs/remotes/origin/{head}"
+    sh(git_safe("fetch", "-q", "origin", f"+refs/heads/{head}:{ref}"), root)
+    fmt = "--format=%an%x1f%ae%x1f%cn%x1f%ce%x1f%s"
+    log = sh(git_safe("log", fmt, ref, "--not", f"origin/{integration}"), root)
+    out: list[str] = []
+    for line in log.splitlines():
+        name, email, cname, cemail, subject = [*line.split("\x1f"), "", "", "", ""][:5]
+        if (
+            own(name, email)
+            and own(cname, cemail)
+            and subject.startswith(rolloutpatch.subject(product))
+        ):
+            continue
+        out += [who for who in dict.fromkeys((name, cname)) if who not in out]
+    return out
+
+
+def open_pr(r: str, head: str) -> dict | None:
+    owner = r.split("/", 1)[0]
+    pulls = github.get(f"repos/{r}/pulls?state=open&head={owner}:{head}") or []
+    return pulls[0] if pulls else None
+
+
+def stale(r: str, head: str, observed: str) -> bool:
+    """Whether ``head`` (at ``observed``) is what its latest pull request, now merged
+    or closed, left behind: no open pull request holds its commits, so a rollout may
+    replace it."""
+    owner = r.split("/", 1)[0]
+    query = f"state=all&head={owner}:{head}&sort=created&direction=desc&per_page=1"
+    pulls = github.get_or_none(f"repos/{r}/pulls?{query}") or []
+    pr = pulls[0] if pulls else None
+    return (
+        bool(pr)
+        and pr.get("state") == "closed"
+        and (pr.get("head") or {}).get("sha") == observed
+    )
+
+
+def close_legacy(product: Product, r: str, url: str) -> list[int]:
+    """Close the open ``standards/<engine>-v*`` pull requests ``url`` replaces."""
+    prefix = rolloutpatch.legacy_prefix(product)
+    branch = rolloutpatch.branch(product)
+    engine = product.engine.flake_input
+    closed = []
+    pulls = github.get(f"repos/{r}/pulls?state=open&per_page=100", paginate=True)
+    for pr in pulls or []:
+        ref = str((pr.get("head") or {}).get("ref", ""))
+        if not ref.startswith(prefix):
+            continue
+        res = github.cli(
+            "pr",
+            "close",
+            str(pr["number"]),
+            "-R",
+            r,
+            "--comment",
+            f"Superseded by {url}: {engine} releases now move on the one branch"
+            f" `{branch}`.",
+        )
+        if res.code == 0:
+            closed.append(int(pr["number"]))
+    return closed
+
+
+def _own_email(root: Path) -> str:
+    """The email this run commits as (``git var GIT_AUTHOR_IDENT``), or ""."""
+    try:
+        ident = sh(git_safe("var", "GIT_AUTHOR_IDENT"), root)
+    except EnvError:
+        return ""
+    m = re.search(r"<([^<>]*)>", ident)
+    return m[1] if m else ""
+
+
+def _dry_run(
+    product: Product,
+    r: str,
+    rc: RepoConfig,
+    root: Path,
+    args: argparse.Namespace,
+    cmds: list[list[str]],
+    subject: str,
+    branch: str,
+    method: str,
+) -> str:
+    integration = rc.integration
+    lines = [f"{r} ({integration}):"]
+    if args.to:
+        lines += [f"  {line}" for line in product.sync.rollout_prepare(root, rc, False)]
+    if args.profile_to and args.profile_to != "latest" and _org_profile(rc):
+        lines.append(f"  set profile = {args.profile_to!r}")
+    lines += [f"  {' '.join(c)}" for c in cmds]
+    lines.append(
+        f"  commit 'chore(deps): {subject or 'standards profile <rev>'}' on"
+        f" standards/{branch or 'profile-<rev>'}"
+    )
+    lines.append("  git push --force-with-lease (not over another author's commits)")
+    lines.append(f"  gh pr create --base {integration} (or edit the open one)")
+    if args.to:
+        lines.append(
+            f"  close the open {rolloutpatch.legacy_prefix(product)}* pull requests"
+        )
+    if not args.no_auto_merge:
+        lines.append(
+            f"  auto-merge ({method}) when {integration} requires every gate, else"
+            " label needs-review"
+        )
+    return "\n".join(lines)
+
+
+def _paused(
+    product: Product,
+    r: str,
+    root: Path,
+    rc: RepoConfig,
+    head: str,
+    observed: str,
+    subject: str,
+    to: str | None,
+) -> str | None:
+    """Why the rollout leaves ``head`` alone (another author's commits on it), or
+    ``None``."""
+    cli = product.identity.cli
+    bot = rollout_bot(product, locked_engine(product, root), to) if to else ""
+    others = foreign_commits(product, root, head, rc.integration, _own_email(root), bot)
+    if others and stale(r, head, observed):
+        print(
+            f"{r}: {head} has commits by {', '.join(others)}, but its pull request is"
+            " closed: replacing it",
+            file=sys.stderr,
+        )
+        return None
+    if not others:
+        return None
+    pr = open_pr(r, head)
+    if pr:
+        github.cli(
+            "pr",
+            "comment",
+            str(pr["number"]),
+            "-R",
+            r,
+            "--body",
+            f"`{cli} repo rollout` did not update `{head}` to {subject}: it has"
+            f" commits by {', '.join(others)}. Merge or close this pull request and"
+            " the next rollout replaces the branch.",
+        )
+    return f"{r}: skipped, {head} has commits by {', '.join(others)}"
+
+
 def rollout_one(product: Product, r: str, args: argparse.Namespace) -> str:
+    from standards_core.ci import automerge
+
     cli = product.identity.cli
     root = targets.clone(product, r, depth=None)
     if root is None:
@@ -335,65 +553,80 @@ def rollout_one(product: Product, r: str, args: argparse.Namespace) -> str:
     cmds, subject, branch = plan(product, rc, args.to, args.profile_to)
     method = (rc.cfg.get("repo-policy", {}).get("merge-methods") or ["squash"])[0]
     if args.dry_run:
-        lines = [f"{r} ({integration}):"]
-        if args.profile_to and args.profile_to != "latest" and org:
-            lines.append(f"  set profile = {args.profile_to!r}")
-        lines += [f"  {' '.join(c)}" for c in cmds]
-        lines.append(
-            f"  commit 'chore(deps): {subject or 'standards profile <rev>'}' on"
-            f" standards/{branch or 'profile-<rev>'}"
-        )
-        lines.append(f"  gh pr create --base {integration}")
-        if not args.no_auto_merge:
-            lines.append(f"  gh pr merge --auto --{method}")
-        return "\n".join(lines)
+        return _dry_run(product, r, rc, root, args, cmds, subject, branch, method)
     if args.profile_to:
         set_profile_ref(product, pyproject.config_path(product, root), args.profile_to)
+    if args.to:
+        product.sync.rollout_prepare(root, rc, True)
     for c in cmds:
-        sh(c, root)
+        sh(c, root, scrub=True)
         if args.to and c == ["nix", "flake", "update", product.engine.flake_input]:
             check_reached(product, root, args.to)
     if args.profile_to and org:
         lock = flakelock.load(root / "flake.lock")
         rev = (flakelock.locked_rev(product, lock, flakelock.PROFILE_INPUT) or "")[:7]
         subject = "; ".join(s for s in (subject, f"standards profile {rev}") if s)
-        branch = "-".join(b for b in (branch, f"profile-{rev}") if b)
-    if not sh(["git", "status", "--porcelain"], root).strip():
+        branch = branch or f"profile-{rev}"
+    if not sh(git_safe("status", "--porcelain"), root).strip():
         return f"{r}: already current"
     head = f"standards/{branch}"
-    sh(["git", "checkout", "-q", "-B", head], root)
-    sh(["git", "add", "-A"], root)
-    sh(["git", "commit", "-q", "-m", f"chore(deps): {subject}"], root)
-    sh(["git", "push", "-q", "--force", "origin", f"HEAD:refs/heads/{head}"], root)
-    res = github.cli(
-        "pr",
-        "create",
-        "-R",
-        r,
-        "--base",
-        integration,
-        "--head",
-        head,
-        "--title",
-        f"chore(deps): {subject}",
-        "--body",
-        f"Rolled out with `{cli} repo rollout`.\n\n{subject}",
-    )
-    url = (
-        res.stdout.strip().splitlines()[-1]
-        if res.code == 0 and res.stdout.strip()
-        else ""
-    )
-    if res.code != 0 and "already exists" not in res.stderr:
-        raise EnvError(f"{r}: gh pr create: {res.stderr.strip()}")
-    if not args.no_auto_merge:
-        merge = github.cli("pr", "merge", "-R", r, "--auto", f"--{method}", url or head)
-        if merge.code != 0:
+    observed = remote_head(root, head)
+    if observed:
+        paused = _paused(product, r, root, rc, head, observed, subject, args.to)
+        if paused:
+            return paused
+    sh(git_safe("checkout", "-q", "-B", head), root)
+    sh(git_safe("add", "-A"), root)
+    sh(git_safe("commit", "-q", "-m", f"chore(deps): {subject}"), root)
+    pushed = sh(git_safe("rev-parse", "HEAD"), root).strip()
+    # GitHub keeps an earlier run's auto-merge on across this push: off first, so the
+    # new head starts without it until enable() arms it for this commit
+    # (--match-head-commit). disarm raises when auto-merge may still be on.
+    earlier = open_pr(r, head)
+    if earlier and earlier.get("html_url"):
+        automerge.disarm(str(earlier["html_url"]))
+    lease = f"--force-with-lease=refs/heads/{head}:{observed}"
+    sh(git_safe("push", "-q", lease, "origin", f"HEAD:refs/heads/{head}"), root)
+    title = f"chore(deps): {subject}"
+    body = f"Rolled out with `{cli} repo rollout`.\n\n{subject}"
+    pr = open_pr(r, head)
+    if pr:
+        url = str(pr.get("html_url") or "")
+        github.cli(
+            "pr", "edit", str(pr["number"]), "-R", r, "--title", title, "--body", body
+        )
+    else:
+        res = github.cli(
+            "pr",
+            "create",
+            "-R",
+            r,
+            "--base",
+            integration,
+            "--head",
+            head,
+            "--title",
+            title,
+            "--body",
+            body,
+        )
+        if res.code != 0:
+            raise EnvError(f"{r}: gh pr create: {res.stderr.strip()}")
+        url = res.stdout.strip().splitlines()[-1] if res.stdout.strip() else ""
+    if args.to and url:
+        closed = close_legacy(product, r, url)
+        if closed:
             print(
-                f"notice: {r}: auto-merge not enabled ({merge.stderr.strip()}); run"
-                f" {cli} repo doctor",
+                f"{r}: closed {', '.join(f'#{n}' for n in closed)}"
+                f" ({rolloutpatch.legacy_prefix(product)}*)",
                 file=sys.stderr,
             )
+    if not args.no_auto_merge and url:
+        automerge.enable(
+            product, url, r, integration, rc.gates, method, head_sha=pushed
+        )
+    elif url:
+        automerge.disarm(url)
     return f"{r}: {url or head}"
 
 

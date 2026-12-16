@@ -175,7 +175,7 @@ entry.
 | `repo/apply.py` | frappe `commands/repo/apply.py` | `SELF_REPO` → `product.self_repo`; `documentation_url` → `hooks.documentation_url`. The `BYPASS_FALLBACKS` text names `release_pattern` |
 | `repo/audit.py` | frappe `commands/repo/audit.py` | core rows A1, A2, A3, A4, A5, A9, A10, A11 are generic (§7.4). The product's `audit_rows` add to or replace them. `run_tool` uses `<PREFIX>_ALLOW_SKEW` and `engine.tool_python`; `tool_spec` → `hooks.tool_spec`; `<PREFIX>_ISSUE_TOKEN` |
 | `repo/doctor.py` | frappe `commands/repo/doctor.py` | core rows for releases, dependabot auto-merge, labels and the private profile fetch token. `hooks.doctor_rows` appends the rest (listing/registry rows are Frappe's) |
-| `repo/rollout.py` | frappe `commands/repo/rollout.py` | `nix flake update <engine.flake_input>`; the commit subject `f"chore(deps): {engine.flake_input} {to}"`; branches `standards/{engine.flake_input}-{to}`; `.#<engine.init_app> -- --sync`; `set_profile_ref` edits `[tool.<table>] profile`. The relock step comes from `sync.rollout_steps` (Frappe value `[["nix","run","--no-pure-eval",".#relock"]]`; a product whose new engine release can change the checkout's install set sets the same step) |
+| `repo/rollout.py` | frappe `commands/repo/rollout.py` | `nix flake update <engine.flake_input>`; the commit subject `f"chore(deps): {engine.flake_input} {to}"`; the one branch `standards/{engine.flake_input}` (`rolloutpatch.branch`, §16.B G10); the rollout bot from `ci.rollout_workflow`'s `env.BOT` (frappe's `ROLLOUT_WORKFLOW`); `leave_frozen_release` → `sync.rollout_prepare`; `.#<engine.init_app> -- --sync`; `set_profile_ref` edits `[tool.<table>] profile`. The relock step comes from `sync.rollout_steps` (Frappe value `[["nix","run","--no-pure-eval",".#relock"]]`; a product whose new engine release can change the checkout's install set sets the same step) |
 
 ### 2.6 `standards_core/testing/`, `data/`
 
@@ -1519,6 +1519,11 @@ These are frappe's §5.6-5.8 with the substitutions in §2.5. Their exit codes a
 - **rollout:** 0, 1, 2.
 - **doctor:** 0, 1 when a setting is missing.
 
+`repo rollout` differs from that (§16.B G10, G11): with `--to` it moves a repository on the one branch
+`standards/<engine.flake_input>`, pushed with `--force-with-lease` to the head it saw, and leaves a branch that
+carries another author's commits; `--emit-patch DIR --base SHA [--tag-sha SHA]` is the plan job of a release-driven
+rollout and pushes nothing. A repository it skips (another author's branch) still exits 0.
+
 ### 7.3 Repo policy rendering
 
 **Settings.** `repo-policy/repo-settings.json`, with an org override at `templates/repo-policy/<same>`, filled by
@@ -1614,8 +1619,8 @@ unchanged.
 
 **Product steps.** `ci.extra_steps` adds a product's own steps (`CiStep`, §6.1) to the `ci` subparsers, each placed
 after its `after` step (extra steps after the same step keep their order; `""` puts it after every other step).
-`ci.arg_aliases` and `product.help` apply to them as to the core's. frappe registers `relock-doctypes`,
-`verify-rollout-patch` and `rollout-contract` this way (§16.A G1).
+`ci.arg_aliases` and `product.help` apply to them as to the core's. frappe registers `relock-doctypes` this way
+(§16.A G1); `verify-rollout-patch` and `rollout-contract` are core steps (§16.B).
 
 | Step | Output to `$GITHUB_OUTPUT` | Notes |
 |---|---|---|
@@ -3178,3 +3183,28 @@ mismatch fails the repository (`check_reached`). The `nix` commands run with `sc
 `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` or `SSH_AUTH_SOCK`, none ending `_TOKEN`, `_KEY`, `_SECRET` or
 `_PASSWORD`, and `GH_CONFIG_DIR` an empty temporary directory, removed when the command ends), and every git command
 after them through `git_safe` (`core.hooksPath=/dev/null`, `core.fsmonitor=false`).
+
+**G10: `repo rollout` by hand** follows the same rules as the workflow, so a person and the bot take turns on one
+branch:
+
+- one branch `standards/<engine.flake_input>` (a profile-only run keeps `standards/profile-<short rev>`); the old
+  per-release `standards/<engine>-v*` pull requests are closed with a comment naming the new one;
+- `product.sync.rollout_prepare(root, rc, write)` runs before the nix commands (with `write=False` under
+  `--dry-run`, whose lines it adds to the plan); the nix commands run with `scrubbed_env()` and every git command
+  after them through `git_safe`;
+- before the push the branch's commits that the integration branch lacks are read (`foreign_commits`): a commit is
+  the rollout's only when both its author and committer are the rollout bot (the engine's
+  `ci.rollout_workflow`, read at `--to` from the repository the lock names, its `env.BOT` when it is a `[bot]`
+  login; `""` when the product names no workflow) or the email `git var GIT_AUTHOR_IDENT` gives, and its subject
+  starts `chore(deps): <engine>`. Any other commit leaves the branch alone, with a comment on its open pull
+  request, unless the branch is stale: its latest pull request (`state=all`, newest first) is closed or merged and
+  its head is the commit seen, which the rollout replaces;
+- the push is `git push --force-with-lease=refs/heads/<branch>:<seen head>` (an empty lease when there was no
+  branch), so a commit pushed meanwhile fails the repository instead of being lost;
+- an open pull request's auto-merge is turned off before the push (`automerge.disarm`, which raises when it may
+  still be on: the push does not happen), the open pull request is edited (title and body) instead of a new one
+  being opened, and auto-merge is enabled under the safety rule with `head_sha` the commit pushed
+  (`automerge.enable`). With `--no-auto-merge` the pull request is disarmed instead.
+
+`automerge.disarm(pr_url)` and `automerge.enable(product, pr_url, repo, integration, gates, merge_method,
+head_sha)` are §16.A G2's.

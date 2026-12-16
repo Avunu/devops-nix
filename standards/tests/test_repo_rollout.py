@@ -1,6 +1,7 @@
 """``<cli> repo rollout``: arguments, the dry-run plan, the product's rollout steps and a
 full run with the commands faked (DESIGN §7.2)."""
 
+import base64
 import dataclasses
 import json
 import os
@@ -12,7 +13,9 @@ from kit_nix_tools.product import BUNDLE_PYPROJECT
 from support import KIT, STUB, run_cli
 from support.repos import K, R, RepoCase, kit_bundle, write_unit
 
+from standards_core.ci import automerge
 from standards_core.commands.repo import rollout, targets
+from standards_core.common import github
 from standards_core.common.github import Result
 from standards_core.common.report import EnvError
 from standards_core.testing.fakes import flake_lock, git
@@ -64,9 +67,14 @@ class TestDryRun(RolloutCase):
                 f"{R} (develop):",
                 "  nix flake update stub-nix",
                 "  nix run --no-pure-eval .#stub-init -- --sync",
-                "  commit 'chore(deps): stub-nix v1.2.0' on standards/stub-nix-v1.2.0",
-                "  gh pr create --base develop",
-                "  gh pr merge --auto --squash",
+                "  commit 'chore(deps): stub-nix v1.2.0' on standards/stub-nix",
+                "  git push --force-with-lease (not over another author's commits)",
+                "  gh pr create --base develop (or edit the open one)",
+                "  close the open standards/stub-nix-v* pull requests",
+                (
+                    "  auto-merge (squash) when develop requires every gate, else"
+                    " label needs-review"
+                ),
             ],
         )
         self.assertEqual(self.gh.calls, [])
@@ -81,7 +89,26 @@ class TestDryRun(RolloutCase):
             "--dry-run",
             "--no-auto-merge",
         )
-        self.assertNotIn("gh pr merge", out)
+        self.assertNotIn("auto-merge", out)
+
+    def test_dry_run_names_what_the_product_prepares(self):
+        seen: list[bool] = []
+
+        def prepare(root, rc, write):
+            seen.append(write)
+            return ["point flake.nix's stub-nix at its release branch"]
+
+        product = dataclasses.replace(
+            STUB, sync=dataclasses.replace(STUB.sync, rollout_prepare=prepare)
+        )
+        code, out, err = run_cli(
+            product, "repo", "rollout", "--repo", R, "--to", "v1.2.0", "--dry-run"
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(
+            out.splitlines()[1], "  point flake.nix's stub-nix at its release branch"
+        )
+        self.assertEqual(seen, [False])
 
     def test_the_product_s_rollout_steps_follow_the_update(self):
         product = dataclasses.replace(
@@ -136,83 +163,426 @@ class TestSetProfileRef(RolloutCase):
         self.assertFalse(rollout.set_profile_ref(STUB, path, "github:example/p/v2"))
 
 
-class TestRun(RolloutCase):
-    """A run with every command faked: ``nix flake update`` writes the lock it would."""
+BOT = "example-release[bot]"
+WORKFLOW = ".github/workflows/rollout.yml"
+#: The engine's rollout workflow at the release, as the contents API returns it.
+ROLLOUT_YML = f"repos/example/stub-nix/contents/{WORKFLOW}?ref=v1.2.0"
+TAG_SHA = "c" * 40
+NEWER = "d" * 40
+OLD = REV
+IDENTITY = {
+    "GIT_AUTHOR_NAME": "Rollout Person",
+    "GIT_AUTHOR_EMAIL": "person@example.com",
+    "GIT_COMMITTER_NAME": "Rollout Person",
+    "GIT_COMMITTER_EMAIL": "person@example.com",
+}
+SUBJECT = "chore(deps): stub-nix v1.2.0"
+HEAD = "standards/stub-nix"
+OPEN = f"repos/{R}/pulls?state=open&head=example:{HEAD}"
+PR5 = "https://github.com/example/demo_unit/pull/5"
+PR9 = "https://github.com/example/demo_unit/pull/9"
+#: The stub with its rollout workflow named, so the bot is read from the engine.
+ROLLOUT_STUB = dataclasses.replace(
+    STUB, ci=dataclasses.replace(STUB.ci, rollout_workflow=WORKFLOW)
+)
+
+
+def contents(text: str) -> dict:
+    return {"content": base64.b64encode(text.encode()).decode(), "encoding": "base64"}
+
+
+def push_commit(
+    case, name: str, email: str, subject: str, committer: tuple[str, str] | None = None
+) -> str:
+    """A commit by ``name`` <``email``> (committed by ``committer``, else by the
+    author) pushed to standards/stub-nix on ``case``'s origin; its SHA."""
+    other = case.tmp / f"other-{len(list(case.tmp.glob('other-*')))}"
+    subprocess.run(["git", "clone", "-q", str(case.origin), str(other)], check=True)
+    git(other, "checkout", "-q", "-B", HEAD)
+    (other / "fix.txt").write_text(f"by {name}\n")
+    git(other, "add", "-A")
+    who = committer or (name, email)
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": name,
+        "GIT_AUTHOR_EMAIL": email,
+        "GIT_COMMITTER_NAME": who[0],
+        "GIT_COMMITTER_EMAIL": who[1],
+    }
+    subprocess.run(
+        ["git", "-C", str(other), "commit", "-q", "-m", subject], check=True, env=env
+    )
+    git(other, "push", "-q", "-f", "origin", HEAD)
+    return git(case.origin, "rev-parse", HEAD).strip()
+
+
+class OriginCase(RepoCase):
+    """A unit on ``develop`` in a local bare ``origin``, a clone of it that
+    ``targets.clone`` returns, and ``nix`` faked: the flake update moves stub-nix to
+    ``self.locks_to``, sync rewrites ``CONTRIBUTING.md``. ``automerge.disarm`` records
+    its calls."""
+
+    product = ROLLOUT_STUB
 
     def setUp(self) -> None:
         super().setUp()
-        self.commands: list[list[str]] = []
-        p = mock.patch.object(rollout, "sh", side_effect=self.sh)
-        p.start()
-        self.addCleanup(p.stop)
-        self.gh.cli_results[("pr", "create")] = Result(
-            0, "https://github.com/example/demo_unit/pull/4\n"
+        env = mock.patch.dict(os.environ, IDENTITY)
+        env.start()
+        self.addCleanup(env.stop)
+        src = write_unit(self.tmp / "src")
+        (src / "flake.lock").write_text(json.dumps(flake_lock(FLAKE, rev=OLD)))
+        git(src, "add", "-A")
+        git(src, "commit", "-q", "-m", "base")
+        self.origin = self.tmp / "origin.git"
+        subprocess.run(
+            ["git", "clone", "-q", "--bare", str(src), str(self.origin)], check=True
         )
-        self.gh.routes[("GET", "repos/example/stub-nix/commits/v1.2.0")] = {"sha": REV}
+        self.clone = self.tmp / "clone"
+        subprocess.run(
+            ["git", "clone", "-q", str(self.origin), str(self.clone)], check=True
+        )
+        self.clones[(R, None)] = self.clone
+        self.locks_to = TAG_SHA
+        self.nix: list[bool | None] = []
+        self.disarmed: list[str] = []
+        real = rollout.sh
 
-    def sh(self, cmd: list[str], cwd: Path, **_kwargs) -> str:
-        self.commands.append(cmd)
-        if cmd[:3] == ["nix", "flake", "update"]:
-            (cwd / "flake.lock").write_text(json.dumps(flake_lock(FLAKE, rev=REV)))
-        if cmd[:3] == ["git", "status", "--porcelain"]:
-            return git(cwd, "status", "--porcelain")
-        return ""
+        def fake_sh(cmd, cwd, *, scrub=None):
+            if cmd[0] != "nix":
+                return real(cmd, cwd, scrub=scrub)
+            self.nix.append(scrub)
+            if cmd[1:3] == ["flake", "update"]:
+                lock = flake_lock(FLAKE, rev=self.locks_to)
+                (cwd / "flake.lock").write_text(json.dumps(lock))
+            else:
+                (cwd / "CONTRIBUTING.md").write_text("rendered\n")
+            return ""
 
-    def test_a_rollout_opens_a_pull_request(self):
-        code, out, err = run_cli(STUB, "repo", "rollout", "--repo", R, "--to", "v1.2.0")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(
-            out.strip(), f"{R}: https://github.com/example/demo_unit/pull/4"
+        for target, name, kwargs in (
+            (rollout, "sh", {"side_effect": fake_sh}),
+            (automerge, "disarm", {"side_effect": self.disarm}),
+        ):
+            p = mock.patch.object(target, name, **kwargs)
+            p.start()
+            self.addCleanup(p.stop)
+        self.gh.routes[("GET", "repos/example/stub-nix/commits/v1.2.0")] = {
+            "sha": TAG_SHA
+        }
+        self.gh.routes[("GET", ROLLOUT_YML)] = contents(
+            f"name: rollout\nenv:\n  BOT: {BOT}\n"
         )
-        self.assertIn(["nix", "flake", "update", "stub-nix"], self.commands)
-        self.assertIn(
-            ["git", "commit", "-q", "-m", "chore(deps): stub-nix v1.2.0"], self.commands
+
+    def disarm(self, url: str) -> None:
+        self.disarmed.append(url)
+        self.gh.cli("pr", "merge", "--disable-auto", url)
+
+
+class TestForeignCommits(OriginCase):
+    """Which commits on standards/stub-nix are the rollout's own: its subject, made by
+    exactly the rollout workflow's bot or by you (``own_email``). Nothing else."""
+
+    def foreign(self, bot: str = BOT) -> list[str]:
+        return rollout.foreign_commits(
+            ROLLOUT_STUB, self.clone, HEAD, "develop", "person@example.com", bot
         )
-        self.assertIn(
-            [
-                "git",
-                "push",
-                "-q",
-                "--force",
-                "origin",
-                "HEAD:refs/heads/standards/stub-nix-v1.2.0",
-            ],
-            self.commands,
+
+    def test_the_rollout_bot_is_its_own(self):
+        push_commit(self, BOT, f"1+{BOT}@users.noreply.github.com", SUBJECT)
+        self.assertEqual(self.foreign(), [])
+
+    def test_your_own_commit_is_its_own(self):
+        push_commit(self, "Rollout Person", "person@example.com", SUBJECT)
+        self.assertEqual(self.foreign(), [])
+        self.assertEqual(self.foreign(bot=""), [])
+
+    def test_another_bot_with_the_subject_is_foreign(self):
+        for bot in ("dependabot[bot]", "github-actions[bot]", "other-ci[bot]"):
+            with self.subTest(bot=bot):
+                push_commit(self, bot, f"1+{bot}@users.noreply.github.com", SUBJECT)
+                self.assertEqual(self.foreign(), [bot])
+
+    def test_the_rollout_bot_with_another_subject_is_foreign(self):
+        push_commit(self, BOT, f"1+{BOT}@users.noreply.github.com", "fix: other")
+        self.assertEqual(self.foreign(), [BOT])
+
+    def test_no_bot_known_counts_only_you(self):
+        push_commit(self, BOT, f"1+{BOT}@users.noreply.github.com", SUBJECT)
+        self.assertEqual(self.foreign(bot=""), [BOT])
+
+    def test_the_rollout_bots_commit_amended_by_someone_else_is_foreign(self):
+        push_commit(
+            self,
+            BOT,
+            f"1+{BOT}@users.noreply.github.com",
+            SUBJECT,
+            committer=("Maintainer", "m@example.com"),
         )
-        create = self.gh.cli_calls[0]
-        self.assertEqual(create[:2], ("pr", "create"))
+        self.assertEqual(self.foreign(), [BOT, "Maintainer"])
+
+
+LOCKED = {"owner": "example", "repo": "stub-nix"}
+
+
+class TestRolloutBot(RepoCase):
+    """The rollout workflow's env.BOT, read from the engine repository the lock names
+    at the release (``ci.rollout_workflow``)."""
+
+    def test_reads_env_bot(self):
+        self.gh.routes[("GET", ROLLOUT_YML)] = contents(
+            f"on: push\nenv:\n  BOT: {BOT}\n"
+        )
+        self.assertEqual(rollout.rollout_bot(ROLLOUT_STUB, LOCKED, "v1.2.0"), BOT)
+
+    def test_no_workflow_named_is_none(self):
+        self.gh.routes[("GET", ROLLOUT_YML)] = contents(f"env:\n  BOT: {BOT}\n")
+        self.assertEqual(rollout.rollout_bot(STUB, LOCKED, "v1.2.0"), "")
+        self.assertEqual(self.gh.calls, [])
+
+    def test_unreadable_or_odd_is_none(self):
+        cases = {
+            "missing": None,
+            "server error": 502,
+            "not yaml": contents("env: [\n"),
+            "no env": contents("on: push\n"),
+            "not a bot login": contents("env:\n  BOT: someone\n"),
+            "not base64": {"content": "!!"},
+        }
+        for name, answer in cases.items():
+            with self.subTest(name):
+                self.gh.routes.pop(("GET", ROLLOUT_YML), None)
+                if answer is not None:
+                    self.gh.routes[("GET", ROLLOUT_YML)] = answer
+                self.assertEqual(
+                    rollout.rollout_bot(ROLLOUT_STUB, LOCKED, "v1.2.0"), ""
+                )
+
+
+class TestRolloutByHand(OriginCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.gh.routes[("GET", OPEN)] = []
+        self.gh.routes[("GET", f"repos/{R}/pulls?state=open&per_page=100")] = [
+            {"number": 3, "head": {"ref": "standards/stub-nix-v1.1.0"}},
+            {"number": 4, "head": {"ref": "dependabot/nix/x"}},
+        ]
+        self.gh.cli_results[("pr", "create")] = Result(0, f"{PR9}\n")
+
+    def run_rollout(self, *extra: str, product=ROLLOUT_STUB) -> tuple[int, str]:
+        code, out, err = run_cli(
+            product, "repo", "rollout", "--repo", R, "--to", "v1.2.0", *extra
+        )
+        return code, out + err
+
+    def pushed(self) -> str:
+        return git(self.origin, "rev-parse", HEAD).strip()
+
+    def subject(self) -> str:
+        return git(self.origin, "log", "-1", "--format=%s", HEAD).strip()
+
+    def test_pushes_the_one_branch_and_opens_the_pr(self):
+        code, text = self.run_rollout()
+        self.assertEqual(code, 0, text)
+        self.assertIn(f"{R}: {PR9}", text)
+        self.assertEqual(self.subject(), SUBJECT)
+        self.assertEqual(self.nix, [True, True], "nix runs scrubbed")
+        clis = [c[:3] for c in self.gh.cli_calls]
+        self.assertIn(("pr", "create", "-R"), clis)
+        create = next(c for c in self.gh.cli_calls if c[:2] == ("pr", "create"))
         self.assertIn(
             "Rolled out with `stub-nix repo rollout`.\n\nstub-nix v1.2.0", create
         )
-        self.assertEqual(
-            self.gh.cli_calls[1],
+        self.assertIn(("pr", "close", "3"), clis)
+        self.assertNotIn(("pr", "close", "4"), clis)
+        # The gates do not protect the branch here: needs-review, never merge --auto.
+        self.assertFalse(
+            any(c[:3] == ("pr", "merge", "--auto") for c in self.gh.cli_calls)
+        )
+        self.assertTrue(any("needs-review" in c for c in self.gh.cli_calls))
+
+    def test_the_product_prepares_the_clone_first(self):
+        seen: list[bool] = []
+
+        def prepare(root, rc, write):
+            seen.append(write)
+            if write:
+                (root / "prepared.txt").write_text("prepared\n")
+            return ["point the flake at the release branch"]
+
+        product = dataclasses.replace(
+            ROLLOUT_STUB,
+            sync=dataclasses.replace(ROLLOUT_STUB.sync, rollout_prepare=prepare),
+        )
+        code, text = self.run_rollout(product=product)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(seen, [True])
+        self.assertEqual(git(self.origin, "show", f"{HEAD}:prepared.txt"), "prepared\n")
+
+    def test_auto_merge_names_the_commit_it_pushed(self):
+        with mock.patch.object(github, "gates_protected", return_value=True):
+            code, text = self.run_rollout()
+        self.assertEqual(code, 0, text)
+        self.assertIn(
             (
                 "pr",
                 "merge",
-                "-R",
-                R,
                 "--auto",
                 "--squash",
-                "https://github.com/example/demo_unit/pull/4",
+                "--match-head-commit",
+                self.pushed(),
+                PR9,
             ),
+            self.gh.cli_calls,
+        )
+
+    def test_turns_off_an_earlier_auto_merge_before_the_push(self):
+        """GitHub keeps auto-merge on across a push: the open PR's comes off while the
+        branch is still at the earlier rollout's commit."""
+        before = push_commit(
+            self,
+            BOT,
+            f"1+{BOT}@users.noreply.github.com",
+            "chore(deps): stub-nix v1.1.0",
+        )
+        self.gh.routes[("GET", OPEN)] = [{"number": 5, "html_url": PR5}]
+        seen = []
+        cli = self.gh.cli
+
+        def record(*args):
+            if args[:3] == ("pr", "merge", "--disable-auto"):
+                seen.append(self.pushed())
+            return cli(*args)
+
+        with mock.patch.object(self.gh, "cli", side_effect=record):
+            code, text = self.run_rollout()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.disarmed[:1], [PR5])
+        self.assertTrue(seen and seen[0] == before, (seen, before))
+        self.assertNotEqual(self.pushed(), before)
+        # The open pull request is edited, not opened again.
+        self.assertTrue(any(c[:3] == ("pr", "edit", "5") for c in self.gh.cli_calls))
+        self.assertFalse(any(c[:2] == ("pr", "create") for c in self.gh.cli_calls))
+
+    def test_a_failed_disarm_pushes_nothing(self):
+        before = push_commit(
+            self,
+            BOT,
+            f"1+{BOT}@users.noreply.github.com",
+            "chore(deps): stub-nix v1.1.0",
+        )
+        self.gh.routes[("GET", OPEN)] = [{"number": 5, "html_url": PR5}]
+        with mock.patch.object(automerge, "disarm", side_effect=EnvError("still on")):
+            code, text = self.run_rollout()
+        self.assertEqual(code, 1, text)
+        self.assertIn("still on", text)
+        self.assertEqual(self.pushed(), before)
+
+    def test_runs_again_over_its_own_commit(self):
+        code, text = self.run_rollout()
+        self.assertEqual(code, 0, text)
+        again = self.tmp / "clone2"
+        subprocess.run(["git", "clone", "-q", str(self.origin), str(again)], check=True)
+        self.clones[(R, None)] = again
+        code, text = self.run_rollout()
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("skipped", text)
+        self.assertEqual(sum(c[:2] == ("pr", "create") for c in self.gh.cli_calls), 2)
+
+    def test_updates_over_the_rollout_bots_commit(self):
+        push_commit(
+            self,
+            BOT,
+            f"1+{BOT}@users.noreply.github.com",
+            "chore(deps): stub-nix v1.1.0",
+        )
+        code, text = self.run_rollout()
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("has commits by", text)
+        self.assertEqual(self.subject(), SUBJECT)
+
+    def test_without_the_workflow_the_bot_s_commit_pauses(self):
+        """A product that names no rollout workflow counts only your own commits."""
+        push_commit(
+            self,
+            BOT,
+            f"1+{BOT}@users.noreply.github.com",
+            "chore(deps): stub-nix v1.1.0",
+        )
+        code, text = self.run_rollout(product=STUB)
+        self.assertEqual(code, 0, text)
+        self.assertIn(f"has commits by {BOT}", text)
+
+    def test_pauses_on_another_bots_rollout_subject(self):
+        bot = "dependabot[bot]"
+        before = push_commit(
+            self, bot, "1+dependabot[bot]@users.noreply.github.com", SUBJECT
+        )
+        self.gh.routes[("GET", OPEN)] = [{"number": 5, "html_url": PR5}]
+        code, text = self.run_rollout()
+        self.assertEqual(code, 0, text)
+        self.assertIn(f"has commits by {bot}", text)
+        self.assertEqual(self.pushed(), before)
+
+    def latest_pr(self, state: str, head_sha: str) -> None:
+        query = f"state=all&head=example:{HEAD}&sort=created&direction=desc&per_page=1"
+        self.gh.routes[("GET", f"repos/{R}/pulls?{query}")] = [
+            {"number": 5, "state": state, "head": {"sha": head_sha}}
+        ]
+
+    def test_replaces_the_branch_a_closed_pr_left(self):
+        """Closing (or squash-merging) the PR lifts the pause: no open PR holds the
+        commits."""
+        before = push_commit(self, "Human", "h@example.com", "fix")
+        self.latest_pr("closed", before)
+        code, text = self.run_rollout()
+        self.assertEqual(code, 0, text)
+        self.assertIn("replacing it", text)
+        self.assertEqual(self.subject(), SUBJECT)
+
+    def test_keeps_a_branch_that_moved_after_its_pr_closed(self):
+        before = push_commit(self, "Human", "h@example.com", "fix")
+        self.latest_pr("closed", "f" * 40)
+        code, text = self.run_rollout()
+        self.assertEqual(code, 0, text)
+        self.assertIn("has commits by Human", text)
+        self.assertEqual(self.pushed(), before)
+
+    def test_leaves_a_branch_with_someone_elses_commit(self):
+        before = push_commit(self, "Human", "h@example.com", "fix")
+        self.gh.routes[("GET", OPEN)] = [{"number": 5, "html_url": PR5}]
+        code, text = self.run_rollout()
+        self.assertEqual(code, 0, text)
+        self.assertIn(f"{R}: skipped, {HEAD} has commits by Human", text)
+        self.assertEqual(self.pushed(), before)
+        comment = next(c for c in self.gh.cli_calls if c[:3] == ("pr", "comment", "5"))
+        self.assertIn("`stub-nix repo rollout` did not update", comment[-1])
+        self.assertFalse(any(c[:2] == ("pr", "create") for c in self.gh.cli_calls))
+        self.assertEqual(self.disarmed, [])
+
+    def test_no_auto_merge_turns_off_an_earlier_one(self):
+        code, text = self.run_rollout("--no-auto-merge")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.disarmed, [PR9])
+        self.assertFalse(
+            any(c[:3] == ("pr", "merge", "--auto") for c in self.gh.cli_calls)
         )
 
     def test_a_lock_short_of_the_release_fails(self):
-        self.gh.routes[("GET", "repos/example/stub-nix/commits/v1.2.0")] = {
-            "sha": "b" * 40
-        }
-        code, _, err = run_cli(STUB, "repo", "rollout", "--repo", R, "--to", "v1.2.0")
+        self.locks_to = NEWER
+        code, text = self.run_rollout()
         self.assertEqual(code, 1)
-        self.assertIn("its release branch has not reached that release", err)
-        self.assertNotIn("push", [c[1] for c in self.commands if c[0] == "git"])
+        self.assertIn("its release branch has not reached that release", text)
+        self.assertEqual(git(self.origin, "branch", "--list").split(), ["*", "develop"])
 
     def test_nothing_changed_is_already_current(self):
-        (self.root / "flake.lock").write_text(json.dumps(flake_lock(FLAKE, rev=REV)))
-        git(self.root, "add", "-A")
-        git(self.root, "commit", "-q", "-m", "lock")
-        code, out, err = run_cli(STUB, "repo", "rollout", "--repo", R, "--to", "v1.2.0")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(out.strip(), f"{R}: already current")
+        self.locks_to = OLD
+        self.gh.routes[("GET", "repos/example/stub-nix/commits/v1.2.0")] = {"sha": OLD}
+        (self.clone / "CONTRIBUTING.md").write_text("rendered\n")
+        git(self.clone, "add", "-A")
+        git(self.clone, "commit", "-q", "-m", "rendered")
+        git(self.clone, "push", "-q", "origin", "HEAD:develop")
+        code, text = self.run_rollout()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(text.strip(), f"{R}: already current")
         self.assertEqual(self.gh.cli_calls, [])
 
 
@@ -238,6 +608,8 @@ class TestProfileToInKit(RepoCase):
         self.gh.cli_results[("pr", "create")] = Result(
             0, "https://github.com/example/kit-bundle/pull/2\n"
         )
+        open_prs = f"repos/{K}/pulls?state=open&head=example:standards/profile-"
+        self.gh.routes[("GET", open_prs)] = []
 
     def sh(self, cmd: list[str], cwd: Path, **_kwargs) -> str:
         self.commands.append(cmd)
@@ -245,7 +617,7 @@ class TestProfileToInKit(RepoCase):
             (cwd / "flake.lock").write_text(
                 '{"version": 7, "root": "root", "nodes": {"root": {}}}'
             )
-        if cmd[:3] == ["git", "status", "--porcelain"]:
+        if cmd[0] == "git" and "status" in cmd:
             return git(cwd, "status", "--porcelain")
         return ""
 
