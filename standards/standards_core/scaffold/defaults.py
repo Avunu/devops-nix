@@ -9,7 +9,10 @@ bump PR says in its own log which defaults moved. Exit codes don't change.
 The snapshot the checkout resolved to at ``HEAD`` is the newest one at or below the
 product version ``HEAD`` ran: the ``# vX.Y.Z`` comment of ``HEAD``'s caller workflows
 (``<owner>/<repo>/.github/workflows/<engine.caller_stem>.yml@<sha> # v<version>``).
-Without one (no CI yet) there is nothing to compare, and nothing is printed.
+Without one (no CI yet) there is nothing to compare, and nothing is printed. Nor is
+anything printed when ``HEAD`` ran this product version or a newer one: a snapshot can
+ship before the release that bumps the version, so only a running product newer than
+``HEAD``'s is a bump that can have moved the defaults.
 """
 
 from __future__ import annotations
@@ -103,6 +106,14 @@ def changes(product: Product, old: str, new: str) -> list[str]:
     ]
 
 
+def _not_newer(product: Product, at_head: Version) -> bool:
+    """Whether the running product (``identity.version``) is no newer than ``HEAD``'s."""
+    try:
+        return at_head >= Version(product.identity.version)
+    except InvalidVersion:
+        return False
+
+
 def warn_changed(product: Product, root: Path, plan: Any) -> list[str]:
     """Print (and return) the warning when ``recommended`` (or another family's plain
     name) moved since ``HEAD``."""
@@ -110,7 +121,7 @@ def warn_changed(product: Product, root: Path, plan: Any) -> list[str]:
     if family not in config.FAMILIES:
         return []
     at_head = head_version(product, root)
-    if at_head is None:
+    if at_head is None or _not_newer(product, at_head):
         return []
     old = snapshot_at(product, at_head, family)
     new = config.builtin_name(product, family)
