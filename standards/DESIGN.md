@@ -478,6 +478,9 @@ class SyncHooks:
         lambda plan, runner, args, changed, touched: []
     )
     rollout_steps: tuple[tuple[str, ...], ...] = ()  # argv run after `nix flake update` in repo rollout
+    # (root, rc, write) → what `repo rollout --to` edits in the clone before the nix commands (write=False: would
+    # edit), one line each for --dry-run (§16.B)
+    rollout_prepare: Callable[[Path, RepoConfig, bool], list[str]] = lambda root, rc, write: []
 
 
 @dataclass(frozen=True)
@@ -3161,3 +3164,17 @@ Flags and output stay frappe's, so `rollout.yml` keeps working once frappe-nix-t
 flag, `--frappe-nix-lock`, is `--engine-lock`, and frappe-nix maps it with `ci.arg_aliases`
 (`"--frappe-nix-lock": "--engine-lock"`). The PR body names the engine, `identity.sync_command` and
 `identity.cli` instead of frappe's fixed text.
+
+**G11: `repo rollout --emit-patch DIR --base SHA [--tag-sha SHA]`**, the rollout workflow's plan job. With one
+`--repo` and `--to` (no `--profile-to`, `--all` or `--dry-run`; else exit 2), it clones the repository, requires
+`--base` to be on the integration branch (`git merge-base --is-ancestor` after fetching it) and the integration
+branch at `--base` to be the same, checks `--base` out detached, runs `sync.rollout_prepare(root, rc, True)` and the
+plan's commands, stages everything and writes `DIR/patch` (`git diff --cached --binary --full-index <base>`) and
+`DIR/meta.json`: `repo`, `integration`, `base_sha`, `tag`, `tag_sha`, `state`, `tools_version`
+(`identity.version`). `state` is `patch`, `noop` (empty patch) or `superseded`. With `--tag-sha` the plan reads no
+GitHub: a lock at any other commit after the engine's update is `superseded`. Without it, `tag_sha` is `--to`'s commit
+from GitHub, a lock that descends from it (`compare` says `ahead`, `moved_past`) is `superseded`, and any other
+mismatch fails the repository (`check_reached`). The `nix` commands run with `scrubbed_env()` (no variable named
+`GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` or `SSH_AUTH_SOCK`, none ending `_TOKEN`, `_KEY`, `_SECRET` or
+`_PASSWORD`, and `GH_CONFIG_DIR` an empty temporary directory, removed when the command ends), and every git command
+after them through `git_safe` (`core.hooksPath=/dev/null`, `core.fsmonitor=false`).

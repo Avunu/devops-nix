@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from standards_core.commands.repo.doctor import Row as DoctorRow
     from standards_core.commands.repo.targets import Target
     from standards_core.common.config import Resolved
+    from standards_core.common.repoconfig import RepoConfig
     from standards_core.scaffold.bootstrap import Runner
     from standards_core.scaffold.context import NS, Checkout
     from standards_core.scaffold.engine import Item, Plan
@@ -483,6 +484,11 @@ class SyncHooks:
     ] = lambda plan, runner, args, changed, touched: []
     # argv run after `nix flake update` in repo rollout
     rollout_steps: tuple[tuple[str, ...], ...] = ()
+    # (root, rc, write) → what `repo rollout --to` edits in the clone before the nix
+    # commands (with write=False: would edit), one line each; [] → nothing (§16.B)
+    rollout_prepare: Callable[[Path, RepoConfig, bool], list[str]] = (
+        lambda root, rc, write: []
+    )
 
 
 @dataclass(frozen=True)

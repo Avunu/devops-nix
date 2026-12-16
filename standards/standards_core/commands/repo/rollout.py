@@ -19,6 +19,20 @@ request against the integration branch, and, unless ``--no-auto-merge``,
 ``profile`` is a built-in is skipped by ``--profile-to``. ``--dry-run`` prints each
 repository's plan and runs nothing.
 
+``--emit-patch DIR`` (with one ``--repo``, ``--to`` and ``--base <sha>``) is the plan
+job of an engine's release-driven rollout workflow: it checks out exactly ``--base``,
+which must be on the integration branch, runs the commands above (``nix`` with no
+token, key or ``gh`` login in its environment, and git with no hook of the clone),
+stages everything and writes ``DIR/patch`` (``git diff --cached --binary --full-index
+<base>``) and ``DIR/meta.json`` (``repo``, ``integration``, ``base_sha``, ``tag``,
+``tag_sha``, ``state``, ``tools_version``). ``state`` is ``patch``, ``noop`` (an empty
+patch) or ``superseded``: the engine's release branch has moved past ``--to``, so a
+later release's run moves the repository instead, and nothing else is written. It
+commits, pushes and writes nothing on GitHub. With ``--tag-sha <sha>`` (a plan that
+holds no token) it reads nothing from GitHub either: ``--to``'s commit is that SHA, and
+a lock at any other commit after the update is ``superseded``. The publish job never
+takes ``state`` on trust, and checks the patch with ``<cli> ci verify-rollout-patch``.
+
 ``--to`` names the release the bump must reach: after the engine's ``nix flake update``
 the locked revision must be that tag's commit (the release branch the checkout tracks
 is fast-forwarded to each tag), else the repository fails and nothing is pushed. Exit 0
@@ -29,9 +43,13 @@ usage error.
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -52,18 +70,80 @@ if TYPE_CHECKING:
     from standards_core.product import Product
 
 _VERSION = re.compile(r"^v\d+\.\d+\.\d+$")
+_SHA = re.compile(r"^[0-9a-f]{40}$")
 _HEADER = re.compile(r"^\s*\[")
 
+# The environment the repository's own code (its flake, the rollout steps, sync) never
+# sees.
+_SECRET_SUFFIXES = ("_TOKEN", "_KEY", "_SECRET", "_PASSWORD")
+_SECRET_NAMES = frozenset(
+    {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK"}
+)
+# After that code ran in a clone, git there runs none of its hooks or fsmonitor.
+_GIT_SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
+_empty_config: str | None = None
 
-def sh(cmd: list[str], cwd: Path) -> str:
+
+def scrubbed_env() -> dict[str, str]:
+    """``os.environ`` without tokens or keys, and with ``gh`` pointed at an empty
+    configuration directory: ``gh``'s stored login is not the repository's code's."""
+    global _empty_config
+    if _empty_config is None or not os.path.isdir(_empty_config):
+        _empty_config = tempfile.mkdtemp(prefix="standards-gh-empty-")
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.upper() not in _SECRET_NAMES and not k.upper().endswith(_SECRET_SUFFIXES)
+    }
+    env["GH_CONFIG_DIR"] = _empty_config
+    return env
+
+
+def _cleanup_env() -> None:
+    global _empty_config
+    if _empty_config:
+        shutil.rmtree(_empty_config, ignore_errors=True)
+        _empty_config = None
+
+
+def git_safe(*args: str) -> list[str]:
+    """``git`` with no hook or fsmonitor of the clone: for a clone the repository's
+    code has run in."""
+    return ["git", *_GIT_SAFE, *args]
+
+
+def sh(cmd: list[str], cwd: Path, *, scrub: bool | None = None) -> str:
     """Run ``cmd`` in ``cwd``; a failure is an ``EnvError`` naming it. Tests replace
-    it."""
+    it.
+
+    ``scrub`` (default: for ``nix``, the commands that run the repository's code) runs
+    it with ``scrubbed_env()``."""
+    if scrub is None:
+        scrub = cmd[:1] == ["nix"]
+    env = scrubbed_env() if scrub else None
     try:
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+        proc = subprocess.run(
+            cmd, cwd=cwd, capture_output=True, text=True, check=False, env=env
+        )
     except FileNotFoundError as e:
         raise EnvError(f"{cmd[0]} is not on PATH") from e
     if proc.returncode != 0:
         raise EnvError(f"{' '.join(cmd)}: {proc.stderr.strip()[-2000:]}")
+    return proc.stdout
+
+
+def staged_patch(root: Path, base: str) -> bytes:
+    """``git diff --cached --binary --full-index <base>`` in ``root``, bytes."""
+    cmd = git_safe("diff", "--cached", "--binary", "--full-index", base)
+    try:
+        proc = subprocess.run(
+            cmd, cwd=root, capture_output=True, check=False, env=scrubbed_env()
+        )
+    except FileNotFoundError as e:
+        raise EnvError("git is not on PATH") from e
+    if proc.returncode != 0:
+        stderr = proc.stderr.decode(errors="replace").strip()
+        raise EnvError(f"git diff --cached: {stderr}")
     return proc.stdout
 
 
@@ -94,19 +174,41 @@ def set_profile_ref(product: Product, path: Path, ref: str) -> bool:
     return False
 
 
+def locked_engine(product: Product, root: Path) -> dict:
+    """The lock's engine node's ``locked`` table, or ``{}``."""
+    lock = flakelock.load(root / "flake.lock")
+    found = flakelock.node_at(lock, [product.engine.flake_input])
+    locked = found[1].get("locked") if found else None
+    return locked if isinstance(locked, dict) else {}
+
+
+def tag_sha(locked: dict, to: str) -> str | None:
+    """The commit of release ``to`` in the repository ``locked`` names."""
+    owner, repo = locked.get("owner"), locked.get("repo")
+    tag = github.get_or_none(f"repos/{owner}/{repo}/commits/{to}") or {}
+    return tag.get("sha")
+
+
+def moved_past(locked: dict, sha: str) -> bool:
+    """Whether the locked revision descends from ``sha``: the release branch moved
+    past it."""
+    rev = locked.get("rev")
+    if not rev or not sha:
+        return False
+    owner, repo = locked.get("owner"), locked.get("repo")
+    cmp = github.get_or_none(f"repos/{owner}/{repo}/compare/{sha}...{rev}") or {}
+    return cmp.get("status") == "ahead"
+
+
 def check_reached(product: Product, root: Path, to: str) -> None:
     """The lock's engine revision is ``to``'s commit."""
     name = product.engine.flake_input
-    lock = flakelock.load(root / "flake.lock")
-    found = flakelock.node_at(lock, [name])
-    locked = (found[1].get("locked") or {}) if found else {}
-    owner, repo = locked.get("owner"), locked.get("repo")
-    tag = github.get_or_none(f"repos/{owner}/{repo}/commits/{to}") or {}
-    if not tag.get("sha") or tag["sha"] != locked.get("rev"):
+    locked = locked_engine(product, root)
+    sha = tag_sha(locked, to)
+    if not sha or sha != locked.get("rev"):
         raise EnvError(
             f"flake.lock locks {name} {str(locked.get('rev'))[:12]}, not {to}"
-            f" ({str(tag.get('sha'))[:12]}): its release branch has not reached that"
-            " release"
+            f" ({str(sha)[:12]}): its release branch has not reached that release"
         )
 
 
@@ -132,6 +234,85 @@ def plan(
         ["nix", "run", "--no-pure-eval", f".#{engine.init_app}", "--", "--sync"]
     )
     return cmds, "; ".join(subjects), "-".join(branches)
+
+
+# --- --emit-patch (the rollout workflow's plan job) -----------------------------------
+
+
+def _meta(out: Path, meta: dict) -> None:
+    (out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
+
+
+def emit_patch(product: Product, r: str, args: argparse.Namespace) -> str:
+    """The plan of one repository at exactly ``--base``: ``DIR/patch`` and
+    ``DIR/meta.json``; nothing is committed, pushed or written on GitHub."""
+    engine = product.engine.flake_input
+    out = Path(args.emit_patch)
+    out.mkdir(parents=True, exist_ok=True)
+    root = targets.clone(product, r, depth=None)
+    if root is None:
+        raise EnvError(f"{r}: could not clone")
+    table = f"[tool.{product.identity.table}]"
+    try:
+        rc = repoconfig.load(product, root)
+    except ConfigError as e:
+        raise ConfigError(f"{r}: no {table} on its default branch: {e}") from e
+    integration = rc.integration
+    remote = f"refs/remotes/origin/{integration}"
+    sh(git_safe("fetch", "-q", "origin", f"+refs/heads/{integration}:{remote}"), root)
+    try:
+        sh(git_safe("merge-base", "--is-ancestor", args.base, remote), root)
+    except EnvError as e:
+        raise EnvError(f"{r}: --base {args.base[:12]} is not on {integration}") from e
+    sh(git_safe("checkout", "-q", "--detach", args.base), root)
+    rc = repoconfig.load(product, root)
+    if rc.integration != integration:
+        raise EnvError(
+            f"{r}: at {args.base[:12]} the integration branch is {rc.integration},"
+            f" not {integration}"
+        )
+    meta = {
+        "repo": r,
+        "integration": integration,
+        "base_sha": args.base,
+        "tag": args.to,
+        "tag_sha": "",
+        "state": "",
+        "tools_version": product.identity.version,
+    }
+    product.sync.rollout_prepare(root, rc, True)
+    cmds, _subject, _branch = plan(product, rc, args.to, None)
+    for c in cmds:
+        sh(c, root, scrub=True)
+        if c != ["nix", "flake", "update", engine]:
+            continue
+        locked = locked_engine(product, root)
+        if args.tag_sha:
+            # The workflow gives the tag's commit and no token: the release branch at
+            # anything else moved past the tag (its resolve job took the tag from the
+            # branch's head), which the publish job checks itself.
+            meta["tag_sha"] = args.tag_sha
+            if locked.get("rev") != args.tag_sha:
+                meta["state"] = "superseded"
+                _meta(out, meta)
+                return f"{r}: superseded, {engine}'s release branch is not at {args.to}"
+            continue
+        meta["tag_sha"] = tag_sha(locked, args.to) or ""
+        if meta["tag_sha"] != locked.get("rev"):
+            if moved_past(locked, meta["tag_sha"]):
+                meta["state"] = "superseded"
+                _meta(out, meta)
+                return f"{r}: superseded, {engine}'s release branch is past {args.to}"
+            check_reached(product, root, args.to)
+    sh(git_safe("add", "-A"), root, scrub=True)
+    patch = staged_patch(root, args.base)
+    (out / "patch").write_bytes(patch)
+    meta["state"] = "patch" if patch else "noop"
+    _meta(out, meta)
+    return f"{r}: {meta['state']} ({len(patch)} bytes) in {out}"
+
+
+# --- by hand ---------------------------------------------------------------------------
 
 
 def rollout_one(product: Product, r: str, args: argparse.Namespace) -> str:
@@ -222,17 +403,37 @@ def run(args: argparse.Namespace) -> int:
         raise ConfigError("give --to vX.Y.Z, --profile-to <ref>|latest, or both")
     if args.to and not _VERSION.match(args.to):
         raise ConfigError(f"--to takes a release tag vX.Y.Z, not {args.to!r}")
+    if args.emit_patch or args.base:
+        if not args.emit_patch or not args.base or not args.to:
+            raise ConfigError(
+                "--emit-patch needs --to vX.Y.Z and --base <sha>, and --base needs"
+                " --emit-patch"
+            )
+        if not _SHA.match(args.base):
+            raise ConfigError(f"--base takes a full commit SHA, not {args.base!r}")
+        if args.profile_to or args.all or len(args.repo or []) != 1 or args.dry_run:
+            raise ConfigError(
+                "--emit-patch takes one --repo, and no --profile-to, --all or --dry-run"
+            )
+    if args.tag_sha and (not args.emit_patch or not _SHA.match(args.tag_sha)):
+        raise ConfigError(
+            f"--tag-sha takes a full commit SHA, with --emit-patch: not {args.tag_sha!r}"
+        )
     pairs, _fleet = targets.entries(product, args.repo or [], args.all, args.fleet)
     code = CLEAN
     try:
         for r, _entry in pairs:
             try:
-                print(rollout_one(product, r, args))
+                if args.emit_patch:
+                    print(emit_patch(product, r, args))
+                else:
+                    print(rollout_one(product, r, args))
             except StandardsError as e:
                 code = DRIFT
                 print(f"{product.identity.cli} repo rollout: {r}: {e}", file=sys.stderr)
     finally:
         targets.cleanup()
+        _cleanup_env()
     return code
 
 
@@ -261,4 +462,18 @@ def register(sub: argparse._SubParsersAction, product: Product) -> None:
     add("--fleet", None)
     add("--no-auto-merge", None, action="store_true")
     add("--dry-run", None, action="store_true")
+    add(
+        "--emit-patch",
+        "the rollout workflow's plan: write DIR/patch and DIR/meta.json, push nothing"
+        " (needs --base, --to)",
+        metavar="DIR",
+    )
+    add(
+        "--base", "with --emit-patch: the integration head to start from", metavar="SHA"
+    )
+    add(
+        "--tag-sha",
+        "with --emit-patch: --to's commit, so the plan reads nothing from GitHub",
+        metavar="SHA",
+    )
     p.set_defaults(func=run)
