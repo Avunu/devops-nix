@@ -1,0 +1,37 @@
+name: selftest-checkout-submodules
+
+# .github/actions/checkout-submodules/selftest.sh against throwaway repositories: the checkout
+# and the marker, the depth, each refusal, a submodule that cannot be fetched, and, with Nix,
+# that a marked tree reads its checkouts at full and shallow depth with the remote gone, while a
+# clean tree needs the remote and a marked tree without a checkout fails. Nothing here writes to
+# GitHub, and no step is given a token.
+
+on:
+  pull_request:
+    paths:
+      - ".github/actions/checkout-submodules/**"
+      - ".github/workflows/selftest-checkout-submodules.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  selftest:
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","nixos"]') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Fork pull requests run on ubuntu-latest, which has no Nix: the installer below gives them
+      # Nix the way check.yml does. CHECKOUT_SUBMODULES_SELFTEST_REQUIRE_NIX makes a missing Nix a
+      # failure, so the Nix checks cannot be skipped and the job still pass.
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        if: runner.environment == 'github-hosted'
+        with:
+          determinate: false
+      - name: Run the selftest
+        env:
+          CHECKOUT_SUBMODULES_SELFTEST_REQUIRE_NIX: "1"
+        run: bash .github/actions/checkout-submodules/selftest.sh

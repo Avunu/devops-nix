@@ -613,6 +613,13 @@ The pieces in the NixOS modules ([library](library.md#production)), adopted in f
 -   **Status:** decided.
 -   **Check:** the nix-lint check (`lib-nix-lint` in the base).
 
+### Submodules in CI
+
+-   **Convention:** a product whose flake sets `inputs.self.submodules = true` runs `.github/actions/checkout-submodules` before the first step that evaluates the flake. It checks the submodules out with the token its caller gives, then stages an empty marker, so the git tree is dirty. Nix then reads the checkouts rather than fetching each submodule again from its URL: on a clean tree it fetches every submodule before the evaluation, even when a checkout exists, and on a dirty tree it reads the working tree. A dirty tree whose submodule has no checkout fails, so the action refuses to finish while one is missing.
+-   **Adopted:** none yet.
+-   **Status:** partial: decided here, and adopted by neither product yet. The marker's name is the product's to choose (`marker`), and a product may keep its own checkout step while it migrates.
+-   **Check:** `selftest-checkout-submodules`, a workflow that runs `.github/actions/checkout-submodules/selftest.sh`. It requires Nix, and checks that a marked tree reads its checkouts at full and at shallow depth.
+
 ### CI
 
 -   **Convention:** an action is pinned by the rule for its kind of `uses:`, and a floating branch ref is never allowed:

@@ -1,0 +1,59 @@
+name: Checkout submodules
+description: >-
+  Checks out a repository's submodules for a Nix build that reads them
+  (`inputs.self.submodules = true`), then stages an empty marker file, so the git tree
+  is dirty and Nix reads those checkouts instead of fetching each one again from its URL.
+
+# docs/conventions.md, Submodules in CI: a flake with `inputs.self.submodules = true` makes Nix
+# read each submodule while it evaluates the flake. On a clean git tree Nix fetches every
+# submodule again from its URL, with every ref, before it evaluates: on a GitHub-hosted runner
+# that is each submodule over the network a second time, after the checkout fetched it once. On
+# a dirty tree Nix reads the working tree instead, checkouts included, and fetches nothing. This
+# action checks the submodules out, then stages `marker` (a new empty file) so the tree is dirty.
+#
+# A dirty tree needs the checkouts to exist: a submodule with none fails the evaluation instead
+# of being fetched. So the action refuses to finish while any submodule is not checked out. A
+# repository without .gitmodules gets no marker and nothing else changes.
+#
+# The token is the caller's; this action never mints one. Pass a token that reads every
+# submodule's repository (GITHUB_TOKEN reads this repository and public ones only):
+#
+#   - uses: Avunu/devops-nix/.github/actions/checkout-submodules@<sha> # main (no release yet)
+#     with:
+#       token: ${{ github.token }}
+#
+# Put it before the first step that evaluates the flake.
+
+inputs:
+  token:
+    description: >-
+      The token the submodules are fetched with from https://github.com. It is given as a
+      header to this step's git commands only, so it is not written to .git/config. Required.
+    required: true
+  depth:
+    description: >-
+      `shallow` for `--depth 1` on every submodule, `full` for their whole history, or `auto`:
+      shallow on a GitHub-hosted runner, where history would sit unused, full elsewhere, where
+      a self-hosted runner keeps its clones between jobs.
+    default: auto
+  marker:
+    description: >-
+      The path, a plain file name at the repository root, of the empty file staged to dirty the
+      tree. It must not exist yet: the step refuses to overwrite a file.
+    default: .devops-nix-submodules
+
+outputs:
+  marker:
+    description: The marker staged, or empty when the repository has no .gitmodules.
+    value: ${{ steps.checkout.outputs.marker }}
+
+runs:
+  using: composite
+  steps:
+    - id: checkout
+      shell: bash
+      env:
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_DEPTH: ${{ inputs.depth }}
+        INPUT_MARKER: ${{ inputs.marker }}
+      run: "$GITHUB_ACTION_PATH/checkout-submodules.sh"
