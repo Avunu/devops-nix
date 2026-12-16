@@ -150,7 +150,7 @@ entry.
 |---|---|---|---|
 | `__init__.py` | frappe `ci/__init__.py` | `output`, `notice`, `error` | `LABELS` → `product.ci.labels` |
 | `verdict.py` | frappe `ci/verdict.py` | `AUTO/REVIEW/RELOCK/CLOSE`, `POLICIES`, `names`, `_matches`, `_minor_or_patch`, `nix_verdict` | `_table` → a first-match evaluator over `product.ci.decision_table` (§8.3). `TEST_UTILS`, `PILOT_PATTERNS` and `frappe_nix_repo` become rule data or parameters |
-| `automerge.py` | frappe `ci/automerge.py` | `ensure_label`, `label`, `auto_merge_enabled`, `enable`, `close`, `apply` | `DOCTOR` names `f"{cli} repo doctor"`; `close`'s text names `rollout_inputs` and `f"{cli} repo rollout"` |
+| `automerge.py` | frappe `ci/automerge.py` | `ensure_label`, `disarm`, `label`, `auto_merge_enabled`, `hold`, `enable`, `close`, `close_pins`, `apply` | `DOCTOR` names `f"{cli} repo doctor"`; `close`'s text names `rollout_inputs` and `f"{cli} repo rollout"`; `close_pins`'s names `engine.flake_input` (§16.A) |
 | `relock.py` | frappe `ci/relock.py` | `_lock_doc`, `input_node`, `moved_inputs`, `merge_base`, `lock_at`, `workflow_paths`, `make_patch`, `changed`, `WORKFLOW` | `ROLLOUT_INPUTS` → `product.rollout_inputs` = `(engine.flake_input, "standards-profile")` |
 | `release.py` | frappe `ci/release.py` | `release_branches`, `_has_check`, `_workflow_exists`, `ensure_ci`, `_pr_list`, `dispatch_ci`, `sweep`, `BOTS`, `FastForward.peeled/_write/run` and its 403 text | `CI_CONTEXTS` → `product.ci.contexts`. `version_scheme`/`frappe_major` → `scheme: VersionScheme` + `cfg` (`tag_problem`). `tag` becomes optional: with no tag, the guard is "the branch equals `sha`". `pilot_assets` → `dispatch_after: tuple[str, ...]`. New: `wait_checks` (§8.2) |
 | `conventional.py` | **new** | — | conventional-commit parsing and bump levels (§8.2) |
@@ -488,7 +488,8 @@ class CiConfig:
     decision_table: tuple[DecisionRule, ...] = ()  # §8.3
     ci_workflow: str = "ci.yml"  # audit A5's workflow; under post-merge-bump it must run on push (§11.4)
     nightly_workflow: str = ""  # audit A5's nightly; "" → none
-    arg_aliases: Mapping[str, str] = mapping_field()  # old `ci` flag → "--new-flag" or "--param <k>"/"--set <k>" (§8.1)
+    arg_aliases: Mapping[str, str] = mapping_field()  # old `ci` flag → "--new-flag", "--new-flag <value>" or "--param <k>"/"--set <k>" (§8.1)
+    extra_steps: tuple[CiStep, ...] = ()  # the product's own `ci` steps, placed among the core's (§6.1, §8.1); no shadowing
     relock_patch_paths: tuple[str, ...] = ()  # globs `ci apply-relock-patch` lets a relock patch touch (§8.1); () → none
     verify_relock: Callable[[Path, str, str], Verification] | None = None  # (root, base, head) → `ci verify-relock` (§8.1)
 
@@ -555,11 +556,16 @@ Any violation raises `ValueError` naming the field.
 - `fixtures` is non-empty when `hooks.write_fixture` is set, and the other way round.
 - `data_root` is an existing directory.
 - `json_style.indent` is a tab or a run of spaces; `width` and `tab_width` are positive.
-- `ci.arg_aliases` keys start with `--`; values are `--<flag>`, `--param <key>` or `--set <key>`.
+- `ci.arg_aliases` keys start with `--`; values are `--<flag>`, `--<flag> <value>` (a constant, §8.1),
+  `--param <key>` or `--set <key>`.
+- `ci.extra_steps` are `CiStep`s with kebab-case names, none of them a core step (`ci.CORE_STEPS`) or listed twice;
+  each `after` is `""`, a core step, or an extra step listed before it (§16.A G1).
 - `first_opt_in` paths are unique, and each `message` formats with exactly the fields `path`, `name`, `hint`, `diff`.
 
 `build_parser` checks `help` keys against the registered commands and flags (an unknown key is `RuntimeError`),
-because the extra commands are only known there.
+because the extra commands are only known there. For the same reason a `ci.extra_steps` entry that does not add
+exactly its own step, and a constant alias value its target flag refuses, are `RuntimeError` when the `ci` parser
+is built; conformance (§11.4) builds it.
 
 ### 3.3 Hook contracts not covered by inline comments
 
@@ -1339,6 +1345,12 @@ class Command:
 
 CORE_COMMANDS: tuple[Command, ...]  # ci, config, data-path, pin-path (sort_key "paths"), policy, profile, repo, sync
 
+@dataclass(frozen=True)
+class CiStep:  # a product's own `<cli> ci <name>` (CiConfig.extra_steps, §16.A G1)
+    name: str
+    register: Callable[[argparse._SubParsersAction, Product], None]  # adds exactly `ci <name>`; set_defaults(func=run)
+    after: str = ""  # the step it follows in `ci --help`: a core step or an earlier extra step; "" → last
+
 def help_text(product: Product, key: str, default: str) -> str: ...  # product.help.get(key, default)
 def build_parser(product: Product, extra_commands: Sequence[Command] = ()) -> argparse.ArgumentParser: ...
 def main(product: Product, argv: Sequence[str] | None = None, extra_commands: Sequence[Command] = ()) -> int: ...
@@ -1584,17 +1596,26 @@ These are frappe's table plus `bump`. `--repo` defaults to `$GITHUB_REPOSITORY`.
 configuration accept `--set KEY=JSON` (repeatable; a dotted cfg key overridden for this step) and
 `--param KEY=JSON` (decision-table parameters). `ci.arg_aliases` registers a product's old flags on the steps that
 have the target flag: `"--x": "--engine-repo"` is a plain alias; `"--x": "--param k"` and `"--x": "--set k"` turn
-`--x V` into `--param k=V` / `--set k=V`. Aliases are listed in `--help` with `product.help` texts, so frappe's
-reusable workflows (`--frappe-nix-repo`, `--docs-patterns`, `--frappe-major`) run unchanged.
+`--x V` into `--param k=V` / `--set k=V`; `"--x": "--flag <value>"` makes `--x` a flag without a value that gives
+`--flag` the constant `<value>` (appended where `--flag` repeats, else stored, converted by its type and checked
+against its choices). Aliases are listed in `--help` with `product.help` texts, so frappe's reusable workflows
+(`--frappe-nix-repo`, `--docs-patterns`, `--frappe-major`, `--pilot-assets` = `--dispatch-after assets.yml`) run
+unchanged.
+
+**Product steps.** `ci.extra_steps` adds a product's own steps (`CiStep`, §6.1) to the `ci` subparsers, each placed
+after its `after` step (extra steps after the same step keep their order; `""` puts it after every other step).
+`ci.arg_aliases` and `product.help` apply to them as to the core's. frappe registers `relock-doctypes`,
+`verify-rollout-patch` and `rollout-contract` this way (§16.A G1).
 
 | Step | Output to `$GITHUB_OUTPUT` | Notes |
 |---|---|---|
 | `verdict` | `verdict` | §8.3 |
-| `automerge` | `result` | |
+| `automerge` | `result` | `--locks ok\|needs-review\|""`: `verify-relock`'s decision on an empty relock (`nix_verdict`, §8.3); a github-actions PR's `--moved` defaults to its dependency names (`close_pins`) |
 | `enable-automerge` | `result` | |
+| `hold` | — | **new** (§16.A G2): `automerge.hold`: auto-merge off (`disarm`), then the `needs-review` label, and `--reason` as a notice; exit 3 when auto-merge may still be on |
 | `verify-relock` | `decision` | **new**: `ok` / `needs-review` (exit 0) or `reject` (exit 1, nothing pushed), from `ci.verify_relock(root, base, head)`, a `relock.Verification` of rejects and reviews; `--base` and `--head` are full object ids; no hook is exit 2 |
 | `relock-inputs` | `state`, `moved` | |
-| `relock-patch` | `empty` | |
+| `relock-patch` | `empty` | `git diff --cached --binary --no-renames`: a moved file is a delete and an add, so a workflow moved out of `.github/workflows/` is refused under its old path |
 | `apply-relock-patch` | — | **new**: relock-push's check of relock-plan's patch, the products' "check and apply" shell step as a core step. The patch text first (no rename, copy or mode change; mode 100644 only), then `git apply --index`, then each index entry against `HEAD`: added, modified or deleted, mode 100644, no symlink, not under `.github/`, and matched by a `ci.relock_patch_paths` glob (`globs.match`); an empty patch is refused. A refusal is exit 1; no globs is exit 2 |
 | `refuse-workflows` | — | |
 | `dispatch-ci` | `dispatched` | |
@@ -1716,6 +1737,7 @@ class DecisionRule:
     update: Literal["any", "major", "minor-patch"] = "any"  # minor-patch includes a grouped PR without a type
     ungrouped_named: bool = False  # match only when there is no group and at least one name
     sticky: bool = False  # policy "all" never lifts this verdict to auto
+    every_name: bool = False  # with names: match only when there is a name and every name matches (§16.A G5)
 
 def decide(product: Product, ecosystem: str, update_type: str = "", group: str = "", dependency_names: str = "",
            directory: str = "/", params: Mapping[str, list[str]] = EMPTY, engine_repo: str = "",
@@ -1726,27 +1748,37 @@ def decide(product: Product, ecosystem: str, update_type: str = "", group: str =
 
 - Rules are evaluated in order, filtered by ecosystem. All a rule's set conditions must hold, and the first
   matching rule wins.
+- `names` holds when any dependency name matches; with `every_name`, only when there is at least one name and every
+  one matches (a PR that moves only engine pins).
 - No match → `review`.
 
 **Tokens in `names`.**
 
 | Token | Expands to |
 |---|---|
-| `$engine` | `engine_repo` |
+| `$engine` | `engine_repo` and `engine_repo/*`: the engine repository or anything under it (Dependabot names a reusable workflow by its path, `<owner>/<repo>/.github/workflows/<file>`) |
 | `$rollout-inputs` | `product.rollout_inputs` |
 | `$param:<k>` | `params[k]` (`--param k=<JSON list>`) |
 
 **Policy `all`.** It turns `review` into `auto` unless the matched rule is `sticky`. `relock` and `close` are
-unchanged. `nix_verdict(relock_state)` is unchanged.
+unchanged.
 
-**Frappe value.** The §4.5 table as rules:
+**`nix_verdict(relock_state, locks=None)`.** `rollout-input-moved` → `close`; `patch` (or anything but `empty`) →
+`wait`; `empty` → `auto`, or, when the caller passes `verify-relock`'s decision (`ci automerge --locks`, any value
+including `""`), `auto` only on `ok`, else `review` (§16.A G3). Without `--locks` an empty relock auto-merges as
+before.
+
+**Applying `close`.** A github-actions PR is closed by `automerge.close_pins` with its own comment (the engine
+moves through its release rollout, which moves `flake.lock`, the pins and the rendered files together; the text is
+built from `engine.flake_input`, `identity.cli` and the first `ci.contexts` check); any other by `automerge.close`
+(the rollout inputs).
+
+**Frappe value.** The §4.5 table as rules (frappe-nix 66415f4 and 4968f02: every github-actions bump is reviewed,
+since some workflow jobs hold the GitHub App's key):
 
 - github_actions:
-  - `$engine` → review, sticky;
-  - groups docs-actions/pilot → review;
-  - names `$param:docs-patterns`, `frappe/pilot*` → review;
-  - group actions → auto;
-  - `ungrouped_named` → auto.
+  - names `$engine`, `every_name` → close;
+  - any → review, sticky.
 - npm: directory /docs-site → review; minor-patch → auto.
 - uv: minor-patch → auto.
 - pre_commit: group test-utils or name `*agritheory/test_utils*` → review; group hooks → auto; `ungrouped_named` → auto.
@@ -2083,7 +2115,8 @@ each part arrives with the code it exercises, so a product building on an early 
 
 **CI part (stage 7, core PR 4):**
 
-- Every `DecisionRule` uses a verdict and an `update` value that exist.
+- Every `DecisionRule` uses a verdict and an `update` value that exist, and sets `every_name` only with `names`.
+- The `ci` command builds with `ci.extra_steps` (each adds exactly its own step) and `ci.arg_aliases` (§16.A).
 - `ci.gates` and `ci.labels` are consistent with `repo-policy` placeholders.
 - For every `Branching` with flow `post-merge-bump`: rendering each fixture under it, `ci.ci_workflow` and every
   workflow in `ci.contexts` (YAML-parsed) have `on.push.branches` matching the integration branch (§8.2). The
@@ -3012,3 +3045,59 @@ off in every built-in profile.
 so every render of that fixture, under every profile and in the CI part, has it on.
 
 ---
+
+## 16. Change requests from the frappe-nix migration
+
+frappe-nix-tools gained generic CI behaviour after the core was copied from it (2026-11-05). Before frappe-nix
+becomes a product plugin (`docs/proposals/frappe-nix-on-standards-core.md`, Phase 1), the core catches up, so the
+plugin behaves as frappe-nix does today. Each change names no product and leaves a product that does not use it as
+it was, unless the entry says otherwise.
+
+### 16.A ci catch-up (G1–G9)
+
+- **G1: product `ci` steps.** `CiConfig.extra_steps: tuple[CiStep, ...]` (`standards_core.commands.CiStep`:
+  `name`, `register(subparsers, product)`, `after`). `commands.ci.register` registers the core's steps
+  (`ci.CORE_STEPS`, in their `--help` order), then each extra step, which must add exactly `ci <name>` (aliases of
+  its own parser allowed; anything else is `RuntimeError`), and places it after its `after` step: a core step or an
+  extra step listed before it. Extra steps after the same step keep their order, and `after=""` puts a step after
+  all others. The order is set on the subparsers' command list and choices, so `ci --help` lists them in place.
+  `ci.arg_aliases` and `product.help` apply to extra steps. `Product.__post_init__` refuses a step that is not a
+  `CiStep`, has a name that is not kebab-case, shadows a core step or is listed twice, or names an unknown `after`
+  (§3.2); conformance builds the `ci` parser (§11.4). frappe registers `relock-doctypes`, `verify-rollout-patch` and
+  `rollout-contract` through it.
+- **G2: `ci hold`, and disarm before the label.** `automerge.disarm(pr_url)` runs `gh pr merge --disable-auto`
+  whatever the PR's state; when that fails it reads the PR back and raises `EnvError` (exit 3) unless the read
+  says `autoMergeRequest` is null. `automerge.label(product, pr_url, name, repo="")` disarms first when `name` is
+  `needs-review`, so every needs-review label (a review verdict, a failed safety rule, a refused
+  `gh pr merge --auto`) turns auto-merge off before it is applied, and a PR whose auto-merge may still be on is
+  never labelled: the step fails. `automerge.hold(product, pr_url, repo="", reason="") -> "needs-review"` is
+  `label` plus the reason as a notice; `<cli> ci hold --pr-url URL [--repo R] [--reason TEXT]` runs it. The old
+  `disable(pr_url)` (read the state first, ran after the label, failed with a notice only) is gone. A `review`
+  verdict in `apply` is `hold`.
+- **G3: `ci automerge --locks`.** `verdict.nix_verdict(relock_state, locks=None)`: with `locks` given (any value,
+  `""` included), an `empty` relock is `auto` only when `locks == "ok"`, else `review`; with `locks=None` (the flag
+  left out) it stays `auto`. `--locks` takes `""`, `ok` or `needs-review`; `automerge.apply(..., locks=)` passes it
+  on.
+- **G4: `close_pins`.** `automerge.apply(..., ecosystem=)`: a `close` verdict for a `github_actions` PR calls
+  `close_pins(product, pr_url, pins)`, which comments "This PR moves only `<engine.flake_input>` pins (`<pins>`).
+  … (`<cli> repo rollout`) … never passes `<first ci.contexts check>`'s sync check. Closing." and closes the PR;
+  other ecosystems keep `close`. `ci automerge`'s `--moved` defaults, for a github-actions PR, to the PR's
+  dependency names.
+- **G5: decision-table rules.** `DecisionRule.every_name`: with `names`, the rule holds only when there is a name
+  and every one matches (`every_name` without `names` is a conformance problem). `$engine` expands to `engine_repo`
+  and `engine_repo/*`, so a reusable workflow named by its path is an engine pin. §8.3's frappe value is the
+  current §4.5 table: github-actions PRs moving only engine pins close, every other github-actions PR is review
+  (sticky). The stub's table gains the closing rule in front of its `$engine` review rule.
+- **G6: `relock.make_patch`** passes `--no-renames` to `git diff --cached --binary` and `--name-only`.
+- **G7: constant aliases.** `ci.arg_aliases` takes `"--old": "--flag <value>"` for any target other than `--param`
+  and `--set`: `--old` takes no value and gives `--flag` the constant (`append_const` when `--flag` repeats, else
+  `store_const`; converted by its `type` and checked against its `choices`; a refused value, or a target that takes
+  no value, is `RuntimeError` when the parser is built). frappe's `"--pilot-assets": "--dispatch-after assets.yml"`.
+- **G8: the drift count.** `report.render`'s "N file(s) drifted" counts distinct paths.
+- **G9: `defaults.warn_changed`** prints nothing when the version `HEAD`'s caller workflows name is the running
+  `identity.version` or newer (an unparsable running version still compares).
+
+**Parity harness.** `parity/frappe/check.py` builds the frappe product with `--pilot-assets` as a constant alias
+and stand-ins for frappe's three steps through `ci.extra_steps` (each a copy of frappe's parser), and compares the
+verdicts of a metadata matrix under both policies between the frappe decision table above and frappe-nix-tools'
+`verdict.decide`, and `nix_verdict` with and without `locks`.

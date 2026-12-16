@@ -7,7 +7,15 @@ adds one or more subcommands (each with ``set_defaults(func=run)``, where
 ``StandardsError`` for a one-line failure; ``standards_core.cli.main`` prints it and
 exits with its code.
 
-``CORE_COMMANDS`` lists the core's. Descriptions and flag help go through
+``CORE_COMMANDS`` lists the core's.
+
+A product's own ``<cli> ci`` step is a ``CiStep`` in ``CiConfig.extra_steps``: its name,
+a ``register(subparsers, product)`` that adds exactly ``ci <name>`` to the ``ci``
+subparsers (with ``set_defaults(func=run)``), and ``after``, the step it follows in
+``ci --help`` (a core step, or an extra step listed before it; ``""`` puts it last).
+Extra steps after the same step keep their order. A name that shadows a core step is
+refused when the product is built (DESIGN §3.2); ``ci.arg_aliases`` apply to them as to
+the core's. Descriptions and flag help go through
 ``help_text(product, key, default)``, so a product rewords any of them through
 ``Product.help`` (``"<command>"`` for a command's description, ``"<command> <flag>"``
 for a flag's help, ``"<command>:summary"`` for its line in the command list, and
@@ -32,6 +40,15 @@ class Command:
     register: Callable[[argparse._SubParsersAction, Product], None]
     # "" → name; data-path and pin-path sort as "paths", where their module's name put them
     sort_key: str = ""
+
+
+@dataclass(frozen=True)
+class CiStep:
+    name: str
+    # adds `ci <name>` to the ci subparsers; set_defaults(func=run)
+    register: Callable[[argparse._SubParsersAction, Product], None]
+    # the step it follows in `ci --help`: a core step or an earlier extra step; "" → last
+    after: str = ""
 
 
 def help_text(product: Product, key: str, default: str | None) -> str | None:

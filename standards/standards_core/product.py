@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 if TYPE_CHECKING:
     from standards_core.ci.relock import Verification
     from standards_core.ci.verdict import DecisionRule
+    from standards_core.commands import CiStep
     from standards_core.commands.policy import PrContext
     from standards_core.commands.repo.audit import Audit, RowSpec
     from standards_core.commands.repo.doctor import Row as DoctorRow
@@ -82,8 +83,39 @@ _SLUG = re.compile(r"[a-z][a-z0-9-]*")
 _KEBAB = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 _ENV_PREFIX = re.compile(r"[A-Z][A-Z0-9_]*")
 _REPORT_KEY = re.compile(r"[a-z][a-z0-9_]*")
-_ALIAS_TARGET = re.compile(r"--[a-z0-9][a-z0-9-]*|--(?:param|set) [a-z0-9][a-z0-9._-]*")
+# "--flag", "--flag <constant>" (a flag without a value, §8.1) or "--param|--set <key>"
+_ALIAS_TARGET = re.compile(
+    r"--(?!(?:param|set) )[a-z0-9][a-z0-9-]*(?: \S+)?|--(?:param|set) [a-z0-9][a-z0-9._-]*"
+)
 _OPT_IN_FIELDS = frozenset({"path", "name", "hint", "diff"})
+
+
+def _extra_step_problems(steps: Sequence[Any]) -> list[str]:
+    """What is wrong with ``ci.extra_steps``: each a ``CiStep`` with a new kebab-case
+    name, placed after a core step or an extra step listed before it."""
+    from standards_core.ci import CORE_STEPS
+    from standards_core.commands import CiStep
+
+    out: list[str] = []
+    seen: list[str] = []
+    for i, step in enumerate(steps):
+        if not isinstance(step, CiStep):
+            out.append(f"ci.extra_steps[{i}] is not a CiStep")
+            continue
+        where = f"ci.extra_steps[{i}] ({step.name!r})"
+        if not _KEBAB.fullmatch(step.name):
+            out.append(f"{where}: the name is not kebab-case")
+        if step.name in CORE_STEPS:
+            out.append(f"{where} shadows the core's step")
+        elif step.name in seen:
+            out.append(f"{where} is listed twice")
+        if step.after and step.after not in (*CORE_STEPS, *seen):
+            out.append(
+                f"{where}: after {step.after!r} names no core step and no extra step"
+                " listed before it"
+            )
+        seen.append(step.name)
+    return out
 
 
 def core_data_root() -> Path:
@@ -468,8 +500,11 @@ class CiConfig:
     # audit A5's workflow; under post-merge-bump it must run on push (§11.4)
     ci_workflow: str = "ci.yml"
     nightly_workflow: str = ""  # audit A5's nightly; "" → none
-    # old `ci` flag → "--new-flag" or "--param <k>"/"--set <k>" (§8.1)
+    # old `ci` flag → "--new-flag", "--new-flag <constant>" or "--param <k>"/"--set <k>"
+    # (§8.1)
     arg_aliases: Mapping[str, str] = mapping_field()
+    # the product's own `ci` steps, placed among the core's (§8.1); no shadowing
+    extra_steps: tuple[CiStep, ...] = ()
     # globs of the paths `ci apply-relock-patch` lets a relock patch touch (§8.1);
     # () → the product pushes no relock patch
     relock_patch_paths: tuple[str, ...] = ()
@@ -614,8 +649,9 @@ class Product:
             if not _ALIAS_TARGET.fullmatch(value):
                 out.append(
                     f"ci.arg_aliases[{key!r}] = {value!r} is not --<flag>,"
-                    " --param <key> or --set <key>"
+                    " --<flag> <value>, --param <key> or --set <key>"
                 )
+        out += _extra_step_problems(self.ci.extra_steps)
 
         for glob in self.ci.relock_patch_paths:
             pure = PurePosixPath(glob)
