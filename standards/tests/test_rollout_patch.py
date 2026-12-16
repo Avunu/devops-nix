@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import tempfile
+import types
 import unittest
 from collections.abc import Callable
 from pathlib import Path
@@ -689,18 +690,44 @@ class TestPieces(unittest.TestCase):
             ["x: changes the stub-nix:local region 'r'"],
         )
 
-    def test_outside_a_sentinel_block_lines_only_go(self):
+    def test_outside_a_sentinel_block_the_text_stays(self):
+        """Without absorb or claims, sync never touches the text outside a block."""
         block = "# >>> stub-nix: b (managed) >>>\n{}\n# <<< stub-nix: b (managed) <<<\n"
         before = "keep\n/.venv\n" + block.format("/.venv")
         line = rolloutpatch.second_line
         self.assertEqual(line(STUB, "x", "sentinel", before, before), [])
-        # The block's body changes, and a line it now holds goes (absorb).
-        after = "keep\n" + block.format("/.venv\n/dist")
+        # The block's body may change.
+        after = "keep\n/.venv\n" + block.format("/.venv\n/dist")
         self.assertEqual(line(STUB, "x", "sentinel", before, after), [])
+        for changed in ("keep\n" + block.format("/.venv"), "evil\n" + before):
+            with self.subTest(changed=changed):
+                self.assertEqual(
+                    line(STUB, "x", "sentinel", before, changed),
+                    ["x: changes text outside its managed blocks"],
+                )
+
+    def test_absorb_or_claims_may_only_remove_lines_outside(self):
+        block = "# >>> stub-nix: b (managed) >>>\n{}\n# <<< stub-nix: b (managed) <<<\n"
+        before = "keep\n/.venv\n" + block.format("/.venv")
+        line = rolloutpatch.second_line
+        # A line the block now holds goes (absorb).
+        after = "keep\n" + block.format("/.venv\n/dist")
+        self.assertEqual(line(STUB, "x", "sentinel", before, after, True), [])
         self.assertEqual(
-            line(STUB, "x", "sentinel", before, "evil\n" + before),
+            line(STUB, "x", "sentinel", before, "evil\n" + before, True),
             ["x: changes text outside its managed blocks"],
         )
+
+    def test_which_entries_remove_lines(self):
+        def entry(strategy, **kw):
+            return types.SimpleNamespace(strategy=strategy, **kw)
+
+        removes = rolloutpatch.removes_lines
+        self.assertTrue(removes(entry("sentinel", absorb=True, claims=None)))
+        self.assertTrue(removes(entry("sentinel", absorb=False, claims="inputs")))
+        self.assertFalse(removes(entry("sentinel", absorb=False, claims=None)))
+        self.assertFalse(removes(entry("blocks", absorb=True, claims="inputs")))
+        self.assertFalse(removes(None))
 
     def test_a_blocks_file_uses_the_product_s_markers(self):
         product = dataclasses.replace(
@@ -709,14 +736,16 @@ class TestPieces(unittest.TestCase):
                 STUB.ci, rollout_block_markers=(("# >>> mine", "# <<< mine"),)
             ),
         )
-        before = "keep\n# >>> mine\nold\n# <<< mine\n"
-        after = "keep\n# >>> mine\nnew\n# <<< mine\n"
+        before = "keep\ndrop\n# >>> mine\nold\n# <<< mine\n"
+        after = "keep\ndrop\n# >>> mine\nnew\n# <<< mine\n"
         line = rolloutpatch.second_line
         self.assertEqual(line(product, "x", "blocks", before, after), [])
-        self.assertEqual(
-            line(product, "x", "blocks", before, "evil\n" + after),
-            ["x: changes text outside its managed blocks"],
-        )
+        for changed in ("evil\n" + after, after.replace("drop\n", "")):
+            with self.subTest(changed=changed):
+                self.assertEqual(
+                    line(product, "x", "blocks", before, changed),
+                    ["x: changes text outside its managed blocks"],
+                )
 
     def test_code_span(self):
         self.assertEqual(rolloutpatch.code_span("a `b`\nc"), "`a 'b' c`")

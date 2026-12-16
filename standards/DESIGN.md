@@ -3142,8 +3142,9 @@ exists. odoo-nix and wordpress-nix can use the same flow, so the generic half mo
   another layout; a path the render changes and the patch does not, or the reverse, is `reject`;
 - the second line: a local region (`markers.local`, any of `#`, `//`, `<!--`) is unchanged; a `seed` file is only
   created; outside the managed blocks of a `sentinel` file (the core's block markers) or a `blocks` file (also
-  `ci.rollout_block_markers`), the text may only lose lines (absorb and claims remove lines; sync never adds one
-  there);
+  `ci.rollout_block_markers`), the text is unchanged, except that a `sentinel` entry with `absorb` or `claims`
+  (`rolloutpatch.removes_lines`) may lose lines there, never gain or change one (absorb and claims remove lines;
+  sync never adds one there);
 - `sync --check --expect-rev <tag sha>` on the result, a problem the base already has word for word being
   `needs-review`;
 - the decision document and `$GITHUB_OUTPUT` keys `decision`, `tree_id`, `patch_sha256`; the branch

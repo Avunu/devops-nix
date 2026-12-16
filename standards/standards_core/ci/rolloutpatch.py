@@ -599,9 +599,17 @@ def _subsequence(short: list[str], long: list[str]) -> bool:
 
 
 def second_line(
-    product: Product, path: str, strategy: str, before: str | None, after: str | None
+    product: Product,
+    path: str,
+    strategy: str,
+    before: str | None,
+    after: str | None,
+    removes: bool = False,
 ) -> list[str]:
-    """Rules the render already keeps, checked again on the patch itself."""
+    """Rules the render already keeps, checked again on the patch itself. Outside the
+    managed blocks of a ``blocks`` or ``sentinel`` file the text stays as it was;
+    ``removes`` (a ``sentinel`` entry with ``absorb`` or ``claims``) allows it to lose
+    lines, never to gain or change one."""
     out = []
     local = f"{product.markers.local}-begin"
     if before is not None and local in before:
@@ -618,14 +626,16 @@ def second_line(
     if strategy in ("blocks", "sentinel") and before is not None and after is not None:
         pairs = _block_pairs(product, strategy)
         b, a = _outside(pairs, before), _outside(pairs, after)
-        # Sync only removes lines outside a block (a line a block now holds, an input a
-        # block claims); a block it inserts brings no comparison.
+        # Sync leaves the text outside a block alone, except that absorb and claims
+        # remove lines there (a line a block now holds, an input a block claims); a
+        # block it inserts brings no comparison.
+        same = _subsequence if removes else (lambda x, y: x == y)
         if (
             b is not None
             and a is not None
             and b[0]
             and a[0] == b[0]
-            and not _subsequence(a[1], b[1])
+            and not same(a[1], b[1])
         ):
             out.append(f"{path}: changes text outside its managed blocks")
     return out
@@ -659,13 +669,22 @@ def _plan(product: Product, root: Path, expect_rev: str = "") -> Plan:
     return sync._build(product, root, _sync_args(product, expect_rev))
 
 
+def removes_lines(entry: object) -> bool:
+    """Whether sync may remove lines outside the managed blocks of ``entry``'s file:
+    a ``sentinel`` entry with ``absorb`` or ``claims``."""
+    return getattr(entry, "strategy", "") == "sentinel" and bool(
+        getattr(entry, "absorb", False) or getattr(entry, "claims", None)
+    )
+
+
 def rendered_changes(
     product: Product, root: Path
-) -> tuple[dict[str, tuple[str | None, str]], list[str]]:
-    """``({path: (wanted, strategy)}, invalid)``: what sync's plan changes in ``root``,
-    lock files aside, and what it cannot render (exit 2 items)."""
+) -> tuple[dict[str, tuple[str | None, str, bool]], list[str]]:
+    """``({path: (wanted, strategy, removes)}, invalid)``: what sync's plan changes in
+    ``root``, lock files aside, and what it cannot render (exit 2 items). ``removes``
+    is ``removes_lines`` of the item's manifest entry."""
     plan = _plan(product, root)
-    out: dict[str, tuple[str | None, str]] = {}
+    out: dict[str, tuple[str | None, str, bool]] = {}
     invalid = []
     for item in plan.items:
         if item.code >= INVALID:
@@ -675,7 +694,9 @@ def rendered_changes(
             and item.wanted != item.current
             and not is_lock(product, item.path)
         ):
-            out.setdefault(item.path, (item.wanted, item.strategy))
+            out.setdefault(
+                item.path, (item.wanted, item.strategy, removes_lines(item.entry))
+            )
     return out, invalid
 
 
@@ -868,7 +889,7 @@ def _verify_trees(
                 f"{path}: changed, but {req.tag}'s sync does not change it"
             )
             continue
-        want, strategy = wanted[path]
+        want, strategy, removes = wanted[path]
         try:
             got = _decode(after(path), path)
             before = _decode(_show(repo_dir, req.base_sha, path), path)
@@ -894,7 +915,7 @@ def _verify_trees(
                     f"{path}: differs from what {req.tag}'s sync renders"
                 )
                 continue
-        res.rejects += second_line(product, path, strategy, before, got)
+        res.rejects += second_line(product, path, strategy, before, got, removes)
     for path in sorted(set(wanted) - set(changes)):
         res.rejects.append(f"{path}: {req.tag}'s sync changes it, the patch does not")
     if res.rejects:
