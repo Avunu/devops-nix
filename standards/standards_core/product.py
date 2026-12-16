@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
     from standards_core.ci.relock import Verification
+    from standards_core.ci.rolloutpatch import LockReview
     from standards_core.ci.verdict import DecisionRule
     from standards_core.commands import CiStep
     from standards_core.commands.policy import PrContext
@@ -511,6 +512,26 @@ class CiConfig:
     # (root, base, head) → what the relocked files say, for `ci verify-relock` (§8.1);
     # None → the step is exit 2
     verify_relock: Callable[[Path, str, str], Verification] | None = None
+    # Release-driven rollout (`ci verify-rollout-patch`, §8.1, §16.B). Globs of the files
+    # besides flake.lock whose content a rollout patch takes from the plan; () → none:
+    # every other path must be what sync renders.
+    rollout_lock_paths: tuple[str, ...] = ()
+    # What those files say, judged against the base: rejects and needs-review reasons.
+    # Set exactly when rollout_lock_paths is.
+    rollout_lock_rules: Callable[[LockReview], Verification] | None = None
+    # (base original, new original) → whether the engine node's `original` may move
+    # that way in a rollout (a consumer moved off a branch that no longer moves);
+    # default: never.
+    rollout_original_move: Callable[[Mapping[str, Any], Mapping[str, Any]], bool] = (
+        lambda base, new: False
+    )
+    # (begin line, end line) pairs of the product's own managed blocks in a `blocks`
+    # file: the text outside them may only lose lines in a rollout.
+    rollout_block_markers: tuple[tuple[str, str], ...] = ()
+    # The engine repository's rollout workflow, whose `env.BOT` names the bot its
+    # rollout commits as (`repo rollout` by hand reads it); "" → only your own commits
+    # count as the rollout's.
+    rollout_workflow: str = ""
 
 
 # --- the product --------------------------------------------------------------------
@@ -665,6 +686,36 @@ class Product:
                     f"ci.relock_patch_paths: {glob!r} is not a relative POSIX glob"
                     " outside .github/"
                 )
+
+        for glob in self.ci.rollout_lock_paths:
+            pure = PurePosixPath(glob)
+            if (
+                not glob
+                or glob == "flake.lock"
+                or pure.is_absolute()
+                or "\\" in glob
+                or any(part in ("", ".", "..", ".github") for part in glob.split("/"))
+            ):
+                out.append(
+                    f"ci.rollout_lock_paths: {glob!r} is not a relative POSIX glob"
+                    " outside .github/ (flake.lock is the core's)"
+                )
+        if bool(self.ci.rollout_lock_paths) != (self.ci.rollout_lock_rules is not None):
+            out.append(
+                "ci.rollout_lock_paths and ci.rollout_lock_rules must be set together"
+            )
+        for pair in self.ci.rollout_block_markers:
+            if len(pair) != 2 or not all(p.strip() for p in pair) or pair[0] == pair[1]:
+                out.append(
+                    f"ci.rollout_block_markers: {pair!r} is not two different lines"
+                )
+        workflow = self.ci.rollout_workflow
+        if workflow and (
+            PurePosixPath(workflow).is_absolute()
+            or ".." in PurePosixPath(workflow).parts
+            or "\\" in workflow
+        ):
+            out.append(f"ci.rollout_workflow {workflow!r} is not a relative POSIX path")
 
         if bool(self.fixtures) != (self.hooks.write_fixture is not None):
             out.append("fixtures and hooks.write_fixture must be set together")

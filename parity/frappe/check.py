@@ -41,11 +41,11 @@ the core ships so far (DESIGN §12: stages 3, 4 and 8):
   after ``--only``): ``<cli> --help`` and the ``--help`` of every core command and
   subcommand frappe has, byte for byte. ``repo --help`` is compared without the core's
   new ``targets`` line and ``ci --help`` without its new ``bump`` and
-  ``apply-relock-patch`` lines. frappe's own ``ci`` steps (``relock-doctypes``,
-  ``verify-rollout-patch``, ``rollout-contract``) are registered through
-  ``ci.extra_steps``, each a stand-in copied from frappe's parser and placed after the
-  step frappe lists before it, so ``ci --help`` checks the seam places them as frappe
-  does. The ``ci`` steps take new flags (``--engine-repo``, ``--param``, ``--set``), so
+  ``apply-relock-patch`` lines. frappe's own ``ci`` step (``relock-doctypes``) is
+  registered through ``ci.extra_steps``, a stand-in copied from frappe's parser and
+  placed after the step frappe lists before it, so ``ci --help`` checks the seam places
+  it as frappe does; ``verify-rollout-patch`` and ``rollout-contract`` are core steps
+  (DESIGN §16.B). The ``ci`` steps take new flags (``--engine-repo``, ``--param``, ``--set``), so
   for each step frappe has the comparison is that the product has it and accepts every
   one of frappe's flags (through ``ci.arg_aliases``, ``--pilot-assets`` as the constant
   alias ``--dispatch-after assets.yml``), the contract its reusable workflows need.
@@ -509,6 +509,7 @@ FRAPPE_ARG_ALIASES = {
     "--docs-patterns": "--param docs-patterns",
     "--frappe-major": "--set frappe-major",
     "--pilot-assets": "--dispatch-after assets.yml",
+    "--frappe-nix-lock": "--engine-lock",
 }
 # The core's sync flags around which frappe-nix adds its own (DESIGN §6.2).
 FRAPPE_SYNC_FLAGS = ("--init-listing", "--frappe-version", "--site")

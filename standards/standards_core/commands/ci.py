@@ -25,6 +25,10 @@ step                    prints                                      ``$GITHUB_OU
 ``fast-forward``        ``<branch> = [<tag> = ]<sha>``              ``moved``
 ``bump``                each unit's new version                     ``bumped``, ``sha``
 ``drift``               one line per issue                          —
+``verify-rollout-       ``<repo>: publish`` | ``needs-review`` |    ``decision``,
+patch``                 ``reject`` | ``noop``, and why              ``tree_id``,
+                                                                    ``patch_sha256``
+``rollout-contract``    the rollout contract number (``1``)         —
 ======================  ==========================================  =====================
 
 ``apply-relock-patch`` is relock-push's check of relock-plan's patch: it refuses a
@@ -36,6 +40,12 @@ files say, against a commit the integration branch holds, before a token is mint
 person must look at; it fails (exit 3) when auto-merge stays on. ``automerge --locks``
 takes ``verify-relock``'s decision on an empty relock, which then auto-merges only on
 ``ok``. A product adds steps of its own (``ci.extra_steps``).
+
+``verify-rollout-patch`` is the publish side of a release-driven rollout: it checks the
+patch ``repo rollout --emit-patch`` planned against the base checkout (``--worktree``)
+and the tag's own render, and writes the decision document to ``--out``; it exits 0
+with any decision (``standards_core.ci.rolloutpatch``). ``rollout-contract`` prints
+the contract number the engine's rollout workflow checks a tag's tools for.
 
 ``--set KEY=JSON`` (repeatable) overrides a dotted configuration key for the step;
 ``--param KEY=JSON`` (repeatable) gives a decision-table parameter, a JSON list of
@@ -437,6 +447,41 @@ def run_bump(args: argparse.Namespace) -> int:
             return DRIFT
         print(f"pushed {sha[:12]} to {integration}")
     output(bumped=names, sha=sha)
+    return CLEAN
+
+
+def run_verify_rollout_patch(args: argparse.Namespace) -> int:
+    from standards_core.ci import output, rolloutpatch
+    from standards_core.common import flakelock
+
+    product: Product = args.product
+    req = rolloutpatch.Request(
+        args.repo,
+        args.base_sha,
+        args.tag,
+        args.tag_sha,
+        Path(args.patch),
+        Path(args.worktree),
+    )
+    engine_lock = flakelock.load(Path(args.engine_lock)) if args.engine_lock else None
+    res, facts = rolloutpatch.verify(product, req, engine_lock)
+    doc = rolloutpatch.decision_doc(product, req, res, facts)
+    Path(args.out).write_text(json.dumps(doc, indent=2) + "\n")
+    print(f"{req.repo}: {doc['decision']}")
+    for reason in doc["reasons"]:
+        print(f"  {reason}")
+    output(
+        decision=doc["decision"],
+        tree_id=doc["tree_id"],
+        patch_sha256=doc["patch_sha256"],
+    )
+    return CLEAN
+
+
+def run_rollout_contract(args: argparse.Namespace) -> int:
+    from standards_core.ci import rolloutpatch
+
+    print(rolloutpatch.CONTRACT)
     return CLEAN
 
 
@@ -894,6 +939,32 @@ def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
         default="",
     )
     s.add("--no-profile", "skip the standards-profile comparison", action="store_true")
+    steps.append(s)
+
+    s = step(
+        "verify-rollout-patch",
+        "check a rollout plan's patch against the tag's render before it is pushed",
+        run_verify_rollout_patch,
+    )
+    s.add("--repo", "the consumer, <owner>/<repo>", required=True)
+    s.add("--base-sha", "the integration head the plan started from", required=True)
+    s.add("--tag", f"the {engine} release, vX.Y.Z", required=True)
+    s.add("--tag-sha", "the release's commit", required=True)
+    s.add("--patch", "the plan's patch", required=True)
+    s.add("--worktree", "the consumer checked out at --base-sha", required=True)
+    s.add("--out", "where to write the decision (JSON)", required=True)
+    s.add(
+        "--engine-lock",
+        f"{engine}'s own flake.lock at the tag (default: read from GitHub)",
+        default="",
+    )
+    steps.append(s)
+
+    s = step(
+        "rollout-contract",
+        f"the rollout contract this {product.identity.distribution} implements",
+        run_rollout_contract,
+    )
     steps.append(s)
 
     names = [s.name for s in steps]

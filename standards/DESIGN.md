@@ -156,6 +156,7 @@ entry.
 | `conventional.py` | **new** | — | conventional-commit parsing and bump levels (§8.2) |
 | `bump.py` | **new** | — | the develop+series post-merge bump (§8.2) |
 | `branches.py` | frappe `ci/branches.py` | all (`is_bot_pr`, `behind_by`, `Updater`) | `BOT_BRANCHES = "standards/"` stays: it is the core's rollout branch prefix |
+| `rolloutpatch.py` | frappe `ci/rolloutpatch.py` | `header_problems`, `path_problem`, `parse_raw`, `entry_problem`, `_canonical`, `_reachable`, `_ref_at`, the decision words, `code_span`, `CONTRACT` (§16.B) | the engine node, repository and branch come from `engine`; the frozen-release move → `ci.rollout_original_move`; the uv, yarn and stamp rules → `ci.rollout_lock_paths` + `ci.rollout_lock_rules`; the `.gitignore`/`__init__` block pair → `ci.rollout_block_markers` and the core's sentinel markers |
 | `drift.py` | frappe `ci/drift.py` | `ls_remote`, `profile_remote`, `_issues`, `keep_issue`, `_version`, `run` | the title `f"{engine.flake_input} v{X} available"`; the commands name `cli`; `defaults.head_version` reads `engine.caller_stem` |
 
 ### 2.5 `standards_core/commands/`
@@ -492,6 +493,12 @@ class CiConfig:
     extra_steps: tuple[CiStep, ...] = ()  # the product's own `ci` steps, placed among the core's (§6.1, §8.1); no shadowing
     relock_patch_paths: tuple[str, ...] = ()  # globs `ci apply-relock-patch` lets a relock patch touch (§8.1); () → none
     verify_relock: Callable[[Path, str, str], Verification] | None = None  # (root, base, head) → `ci verify-relock` (§8.1)
+    # release-driven rollout (§8.1 `verify-rollout-patch`, §16.B)
+    rollout_lock_paths: tuple[str, ...] = ()  # globs of the files besides flake.lock a rollout patch takes from the plan
+    rollout_lock_rules: Callable[[LockReview], Verification] | None = None  # judges them; set exactly with rollout_lock_paths
+    rollout_original_move: Callable[[Mapping[str, Any], Mapping[str, Any]], bool] = lambda base, new: False
+    rollout_block_markers: tuple[tuple[str, str], ...] = ()  # (begin, end) lines of a `blocks` file's managed spans
+    rollout_workflow: str = ""  # the engine's rollout workflow, whose env.BOT `repo rollout` reads; "" → none
 
 
 # --- the product --------------------------------------------------------------------
@@ -1624,6 +1631,8 @@ after its `after` step (extra steps after the same step keep their order; `""` p
 | `fast-forward` | `moved` = `true` / `pending` / `false` | |
 | `bump` | `bumped` (comma-separated units), `sha` | **new** |
 | `drift` | — | |
+| `verify-rollout-patch` | `decision`, `tree_id`, `patch_sha256` | **new** (§16.B): the publish side of a release-driven rollout. `--repo`, `--base-sha`, `--tag`, `--tag-sha`, `--patch`, `--worktree`, `--out` (all required) and `--engine-lock FILE` (the engine's own `flake.lock` at the tag; default: read from GitHub). Writes the decision document (`decision` `publish`/`needs-review`/`reject`/`noop`, `reasons`, `patch_sha256`, `tree_id`, `branch`, `title`, `body`, `merge_method`, `automerge`, `legacy_prs`) to `--out` and exits 0 with any decision |
+| `rollout-contract` | — | **new**: prints the contract number, `1` |
 
 **Exit codes:** 0; 1 when a refusal or guard fails; 2 for a bad argument; 3 for GitHub or git.
 
@@ -3101,3 +3110,54 @@ it was, unless the entry says otherwise.
 and stand-ins for frappe's three steps through `ci.extra_steps` (each a copy of frappe's parser), and compares the
 verdicts of a metadata matrix under both policies between the frappe decision table above and frappe-nix-tools'
 `verdict.decide`, and `nix_verdict` with and without `locks`.
+
+### 16.B rollout (G10–G12)
+
+frappe-nix moved its fleet rollout to a release-driven workflow (`rollout.yml`): a plan job with no token runs each
+consumer's code and emits a patch, and a publish job verifies the patch with the tag's own tools before a token
+exists. odoo-nix and wordpress-nix can use the same flow, so the generic half moves into the core.
+
+**G12: `ci verify-rollout-patch` and `ci rollout-contract`** (`ci/rolloutpatch.py`), core steps after `drift` in
+`ci.CORE_STEPS` (frappe-nix registers no stand-in for them through `ci.extra_steps`). The core keeps:
+
+- patch hygiene: the extended headers (no rename, copy, mode change or submodule), each entry of the patch applied to
+  the base in a temporary index (`git apply --cached`; regular `100644` files only, a deletion of a file or a link,
+  no absolute path, `..`, control character or `.git` component) and `tree_id` from `git write-tree`;
+- the `flake.lock` rule: the root's `engine.flake_input` node locks `github:<engine.repo>` at exactly `--tag-sha`;
+  every node reachable from the root other than through the engine equals the base's (renumbering allowed); the
+  nodes under the engine equal the engine's own `flake.lock` at the tag (read from GitHub, or `--engine-lock`),
+  except a `follows` the base already had; no unreachable node; the engine node's `original` is the base's unless
+  `ci.rollout_original_move(base, new)` allows the move (default: never; frappe-nix allows `release-<N>` →
+  `release`);
+- the render: every non-lock path is what the tag's sync renders from the base plus the verified lock files (the
+  plan `sync --check` builds, in process), byte for byte, or `needs-review` for a JSON file with the same data in
+  another layout; a path the render changes and the patch does not, or the reverse, is `reject`;
+- the second line: a local region (`markers.local`, any of `#`, `//`, `<!--`) is unchanged; a `seed` file is only
+  created; outside the managed blocks of a `sentinel` file (the core's block markers) or a `blocks` file (also
+  `ci.rollout_block_markers`), the text may only lose lines (absorb and claims remove lines; sync never adds one
+  there);
+- `sync --check --expect-rev <tag sha>` on the result, a problem the base already has word for word being
+  `needs-review`;
+- the decision document and `$GITHUB_OUTPUT` keys `decision`, `tree_id`, `patch_sha256`; the branch
+  `standards/<engine>`, the title `chore(deps): <engine> <tag>`, `legacy_prs` (`standards/<engine>-v*`), the
+  `automerge` safety rule (`github.gates_protected`), the tools-version check (`--tag` must be
+  `v<identity.version>`), and `CONTRACT = 1`. `<PREFIX>_ALLOW_SKEW` and `<PREFIX>_URL_OVERRIDE` are unset while it
+  runs.
+
+The lock contents become a product hook. `ci.rollout_lock_paths` (globs; not `flake.lock`, not under `.github/`)
+names the files besides `flake.lock` whose content comes from the plan, and `ci.rollout_lock_rules(review)` judges
+them: `review` is a `rolloutpatch.LockReview` (the base checkout and its `RepoConfig`, `base_sha`, `tag`, `tag_sha`,
+every tracked lock path's bytes at the base, and each changed one's bytes after the patch, `None` when deleted), and
+the result a `relock.Verification` whose rejects reject and whose reviews go to a person. The two are set together
+(`__post_init__`). **Default: no lock path but `flake.lock`.** Any other lock file the patch changes is then held to
+the render, which never writes a file a lock command makes, so it is `reject`: a product takes plan content only
+where it has rules for it. frappe-nix keeps its uv, yarn, node-lock stamp and `frappe-runtime` rules (`uv_problems`,
+`yarn_problems`, `stamp_problems`, `runtime_problems`, `parse_runtime`, `fetch_runtime`, the closures,
+`tools_floor_roots`, the `nix/uv.lock` deletion rule) in frappe-nix-tools behind `rollout_lock_rules`, with
+`rollout_lock_paths = ("nix/uv.lock", "tools/uv.lock", "yarn.lock", "nix/node-locks/**")`, its `.gitignore` and
+`__init__.py` markers in `rollout_block_markers`, and its frozen-branch rule in `rollout_original_move`.
+
+Flags and output stay frappe's, so `rollout.yml` keeps working once frappe-nix-tools is on the core: the one renamed
+flag, `--frappe-nix-lock`, is `--engine-lock`, and frappe-nix maps it with `ci.arg_aliases`
+(`"--frappe-nix-lock": "--engine-lock"`). The PR body names the engine, `identity.sync_command` and
+`identity.cli` instead of frappe's fixed text.
