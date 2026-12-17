@@ -65,6 +65,12 @@ CORE_MODULES: tuple[str, ...] = (
     "ci",
     "repo-policy",
 )
+# The optional core modules (§4.2): module → the handlers it registers. A product opts
+# into one by listing it in both ``Modules.names`` and ``Modules.core_optional``; only
+# then does it get the module's manifest fragment, templates, schema and handlers.
+CORE_OPTIONAL_MODULES: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {"claude-code": ("claude-settings",)}
+)
 # Names the core registers itself, which a product's mappings may not shadow (§3.2).
 CORE_VERSION_SCHEMES: tuple[str, ...] = ("semver",)
 CORE_BRANCHING: tuple[str, ...] = ()
@@ -271,6 +277,9 @@ class Modules:
     resolved_from_profile: tuple[str, ...] = ()
     # the module every opted-in checkout has on (enable = false is exit 2)
     required: str = "dev-shell"
+    # the optional core modules the product opts into (CORE_OPTIONAL_MODULES, §4.2);
+    # each is also in ``names``, where the product places it
+    core_optional: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -638,6 +647,25 @@ class Product:
                 out.append(f"modules.github_only names {name!r}, not a module")
         if mods.required not in seen:
             out.append(f"modules.required {mods.required!r} is not a module")
+        if len(set(mods.core_optional)) != len(mods.core_optional):
+            out.append("modules.core_optional lists a module twice")
+        for name in mods.core_optional:
+            if name not in CORE_OPTIONAL_MODULES:
+                known = ", ".join(CORE_OPTIONAL_MODULES)
+                out.append(
+                    f"modules.core_optional names {name!r}, not an optional core"
+                    f" module ({known})"
+                )
+            elif name not in seen:
+                out.append(
+                    f"modules.core_optional names {name!r}, which modules.names lacks"
+                )
+            for handler in CORE_OPTIONAL_MODULES.get(name, ()):
+                if handler in self.handlers:
+                    out.append(
+                        f"handlers key {handler!r} shadows the optional core module"
+                        f" {name}'s handler"
+                    )
 
         for attr, core in (
             ("version_schemes", CORE_VERSION_SCHEMES),

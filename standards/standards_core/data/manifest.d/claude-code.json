@@ -1,0 +1,22 @@
+{
+  "$comment": "The optional core module claude-code (DESIGN §16.C), loaded only for a product that opts into it (Modules.core_optional): Claude Code's PreToolUse hook that runs the checkout's prek hooks before a `git commit`. Live while .pre-commit-config.yaml is (claude_code.live): there is nothing for the hook to run without it.",
+  "entries": [
+    {
+      "path": ".claude/hooks/prek-pre-commit.sh",
+      "template": "claude-code/prek-pre-commit.sh",
+      "strategy": "whole",
+      "module": "claude-code",
+      "when": "claude_code.live",
+      "header": "none",
+      "executable": true
+    },
+    {
+      "path": ".claude/settings.json",
+      "strategy": "json-merge",
+      "module": "claude-code",
+      "when": "claude_code.live",
+      "uses": ["claude-code.timeout"],
+      "handler": "claude-settings"
+    }
+  ]
+}

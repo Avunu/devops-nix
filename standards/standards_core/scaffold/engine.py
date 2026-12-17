@@ -69,11 +69,16 @@ class Item:
     # The manifest entry the item was rendered for; ``None`` for a whole-repo check, a
     # retired file or a lock. Phase B's lock steps read its handler and ``relock_when``.
     entry: manifest.Entry | None = field(default=None, repr=False, compare=False)
+    # A whole file sync keeps executable (the manifest's ``executable``): sync sets its
+    # executable bits whenever it writes it, and ``chmod`` says the bits alone are
+    # missing.
+    executable: bool = False
+    chmod: bool = False
 
     @property
     def changes(self) -> bool:
         return self.code == DRIFT and (
-            self.wanted != self.current or self.command is not None
+            self.wanted != self.current or self.command is not None or self.chmod
         )
 
     def diff(self) -> str:
@@ -1030,6 +1035,21 @@ def untracked_lock_problems(plan: Plan) -> list[Item]:
 
 # --- the plan ----------------------------------------------------------------------------
 
+NOT_EXECUTABLE = "not executable (sync sets its executable bits)"
+
+
+def mark_executable(root: Path, it: Item) -> None:
+    """Marks ``it`` as a file sync keeps executable; one on disk without its owner's
+    executable bit is drift (``chmod``), even when its text is clean."""
+    it.executable = True
+    if it.current is None or it.wanted is None or it.code not in (CLEAN, DRIFT):
+        return
+    if not (root / it.path).stat().st_mode & 0o100:
+        it.chmod = True
+        if it.code == CLEAN:
+            it.code = DRIFT
+            it.problem = NOT_EXECUTABLE
+
 
 def handler_for(product: Product, entry: manifest.Entry) -> Handler:
     """The handler serving ``entry``: its ``handler``, else its strategy's base."""
@@ -1099,6 +1119,10 @@ def build(
     ctx["previous"] = previous(product, root, checkout, profile_dir)
     ctx["history"] = history(product, root, checkout, profile_dir)
     entries = entries_for(product, cfg, root)
+    if product.modules.core_optional:
+        from standards_core.scaffold import optional
+
+        optional.add_context(product, ctx, entries, checkout)
     templates = profile_templates(product, root, cfg, profile_dir)
     check_overrides(templates, entries)
     plan = Plan(
@@ -1140,6 +1164,10 @@ def build(
         elif module_on and rendering.evaluate(entry.when, ctx):
             check_uses(product, ctx, entry, path)
             items = handler.render(plan, entry, path, current, templates)
+            if entry.executable:
+                for it in items:
+                    if it.path == path:
+                        mark_executable(root, it)
         elif current is not None:
             gone = (
                 handler.absent(plan, entry, path, current)

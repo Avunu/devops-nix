@@ -6,7 +6,8 @@ the core keys below, plus the product's (``Product.hooks.template_globals``):
 ``name``, ``name_hyphen``, ``repo``, ``repo_host``, ``cfg``, ``modules``, ``org``,
 ``profile``, ``profile_input``, ``branches``, ``gates``, ``discover``, ``engine`` (also
 under the product's ``report_key``), ``floors``, ``options``, ``first_commit_year`` and
-``unmanaged_dirs``; ``engine.build`` adds ``previous`` and ``history``.
+``unmanaged_dirs``; ``engine.build`` adds ``previous`` and ``history``, and the value of
+each optional core module the product opts into (``claude_code``, ``scaffold.optional``).
 
 Nothing here reads the clock: the only date is the year of the first commit.
 """

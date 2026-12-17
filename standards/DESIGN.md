@@ -140,6 +140,8 @@ entry.
 | `nixattrs.py` | **new**, from engine's `_FLAKE_*` regexes, `flake_input_urls`, `flake_input_specs`, `input_spec`, `locked_spec`, `strip_nix_comments` | `input_spec`, `locked_spec`, `strip_nix_comments` unchanged | an indentation-inferring attrset scanner over a Nix lexer (§5.6.2). `flake_input_specs(text)` is reimplemented on it with frappe's input rule plus `self` excluded (§5.6.4), and gives identical results on frappe's 2/4/6-space flakes |
 | `jsonc.py` | **new** | — | the JSONC CST editor (§5.5) |
 | `blocks.py` | **new** (frappe's `blocks.py` stays Frappe) | — | anchored sentinel blocks (§5.6) |
+| `claude_code.py` | **new**, from frappe-nix#369's `scaffold/claude_code.py` | `merge`, `group`, the hook command | the `claude-code` optional core module (§4.2, §16.C): `ClaudeSettingsHandler` (`claude-settings`), the live condition and the `claude_code` context value |
+| `optional.py` | **new** | — | the optional core modules' handlers and context values, added only for a product that opts in (§4.2) |
 | `handlers.py` | **new**, from engine `_entry_item`, `_retract`, `_absent`, `_whole`, `_seed_text`, `_validate_seed`, `blame_problems`, `_first_opt_in` | the behaviour of each strategy branch | the `Handler` protocol, the base classes per strategy and the registry (§5.1). **Resolves the blockers** engine → `listing.baseline`/`readme`, `package_json`, `tomlmerge` |
 | `engine.py` | frappe `scaffold/engine.py` | `Item`, `Plan`, `inside`, `unmanaged_dir`, `read`, `profile_locked`, `resolve` (bootstrap/provisional), `_in_repo_dir`, `_committed_profile`, `_profile_at`, `_has_github_dir`, `_committed_doc`, `previous`, `history`, `profile_templates`, `check_overrides`, `check_uses`, `_retired`, `_rule_applies`, `_requirement_names`, `_missing_deps`, `_was_on`, `_on_at_head`, `entries_for`, `stale_inputs`, `lock_problems`, `untracked_locks`, `untracked_lock_problems` | `build(product, root, *, only, options, phases, profile_dir, standards, engine_lock, args)`. `new_config` → `hooks.new_target_table`. `with_integration_branch` uses `hooks.integration_default`. `hooks.checks(plan)` items are added to the plan's items in `build`, so `--check` and phase B's final report both see them (§6.3). `check_excludes`/`check_preset` → `hooks.preflight`. `check_frappe_nix_url` → core `check_engine_url` (keyed on `engine.url_key` and module `ci`). `dependabot_ignore_notices` → `hooks.notices`. `GITHUB_MARKS` → `product.paths.github_marks`. `UNMANAGED_DIRS` → `{".git"} \| product.paths.never_write`. `LOCK_PATHS` → `("flake.lock", *product.pins.lock_paths)`. `MANAGED_INPUTS` → `product.pins.managed_inputs(ctx)`. `APP_TEMPLATE`/`legacy_app_files` → `product.first_opt_in` (§5.9). `locked_frappe_nix` → `locked_engine(product, root)`. `flake_facts`/`_sibling_entry`/`load_package`/`effective_version`/`_spa_config`/`_yarn_lock_missing`/`_js_oxc`/`uv_floors`/`check_excludes`/`check_preset` are Frappe-only. **Resolves the blockers** engine → `listing`, `tomlmerge`, `package_json`, `context`, `discover`, `hooks`, `known_apps` |
 | `bootstrap.py` | frappe `scaffold/bootstrap.py` | `Runner`, `report_result`, `handover` (result-file protocol), `lock_reasons`, `phase_a_lock`, `release_branch_exists`, `release_branch_rev`, `require_release_branch`, `maybe_reexec`, `ensure_tools` | env names → `<PREFIX>_SYNC_RESULT`, `<PREFIX>_SYNC_LOCK_CHANGED`, `<PREFIX>_SYNC_REEXEC`, `<PREFIX>_SYNC_REENTERED`, `<PREFIX>_URL_OVERRIDE`, `<PREFIX>_ALLOW_SKEW`, `<PREFIX>_CI`, `<PREFIX>_LOCKED_REV`. `FRAPPE_NIX_REPO` → `https://github.com/{engine.repo}`. The re-exec argv → `sync.reexec_argv`; the re-entry argv → `sync.reentry_argv`; `uv`/`yarn` → `sync.required_tools`; the pre-re-entry relock → `sync.before_reentry`. `NODE_LOCKS`/`seed_node_locks` → Frappe's `sync.phase_b_after`. `version.txt` → `engine.version_file` |
@@ -187,6 +189,7 @@ entry.
 | `data/schema/core.schema.json` | the core `$defs` (§4.1) |
 | `data/schema/github-ruleset.schema.json` | copied from frappe; its `$comment` is reworded without the product name ("the fields and rule types the core's repo-policy rulesets use") |
 | `data/repo-policy/repo-settings.json`, `rulesets/{integration,integration-provisional,release-branch,tags}.json` | copied from frappe. `release-branch.json` uses `{release_label}`/`{release_pattern}`. `integration.json` has `"bypass_actors": "{integration_bypass}"` (§7.3; `[]` unless the flow is `post-merge-bump`, so frappe's rendering is unchanged). The `screenshots` label moves out of the core settings and becomes a Frappe override |
+| `data/manifest.d/claude-code.json`, `data/templates/claude-code/prek-pre-commit.sh` | the optional core module `claude-code`'s fragment and hook script (§4.2, §16.C), read only for a product that opts in |
 | `data/README.md` | the data table |
 
 ---
@@ -335,6 +338,7 @@ class Modules:
     app_only: tuple[str, ...] = ()  # top-level keys only the checkout's table sets, beyond the core's
     resolved_from_profile: tuple[str, ...] = ()  # org-only lists copied into cfg, beyond retire/extra-files
     required: str = "dev-shell"  # the module every opted-in checkout has on (enable = false is exit 2)
+    core_optional: tuple[str, ...] = ()  # optional core modules opted into (§4.2); each also in names
 
 
 @dataclass(frozen=True)
@@ -557,6 +561,8 @@ Any violation raises `ValueError` naming the field.
 - `modules.names` are unique and kebab-case.
 - `modules.needs`, `modules.github_only` and `modules.required` refer only to names in `modules.names`.
 - `modules.names` includes every core module (§4.2).
+- `modules.core_optional` names each optional core module (`CORE_OPTIONAL_MODULES`) at most once, and each is
+  in `modules.names`. No `handlers` key shadows a handler of an opted-into optional module.
 - Every `version_schemes`, `branching` and `handlers` key is new: shadowing a core name is refused.
 - `markers.block_begin` and `markers.block_end` each contain `{name}` exactly once. So do `html_begin` and `html_end`.
 - `markers.block_begin != markers.block_end`.
@@ -657,6 +663,7 @@ keys, plus `template_globals`:
 | `first_commit_year` | `context.first_commit_year(root)` |
 | `unmanaged_dirs` | `list(paths.not_source)` |
 | `previous`, `history` | set by `engine.build` |
+| `claude_code` | set by `engine.build`, only for a product that opts into `claude-code` (§4.2, §16.C) |
 
 ---
 
@@ -740,9 +747,34 @@ message keyed on them, stay byte-identical. Conformance (§11.4) validates both 
 
 `product.modules.*` add to these sets and never remove from them.
 
+**Optional core modules.** A module the core ships whole (its manifest fragment, templates, schema, handlers
+and context value) but that no product has to take. `product.CORE_OPTIONAL_MODULES` maps each to the
+handlers it registers; today there is one:
+
+| Module | Parameters (default) | Files |
+|---|---|---|
+| `claude-code` | `enable` (false), `timeout` (600) | `.claude/hooks/prek-pre-commit.sh` (whole, executable), its hook group in `.claude/settings.json` (`claude-settings`); §16.C |
+
+A product opts in by listing the module in `Modules.names` (where it wants it in documentation order) and in
+`Modules.core_optional`, and by declaring it in its `modules.schema.json` like a core module (at least
+`enable`; conformance requires it). Only then:
+
+- `manifest.load` reads the core's `manifest.d/<module>.json` (for any other product the core's fragments
+  are skipped, so its paths are free). A product fragment of the same name is a `ManifestError`, and so is
+  a product entry at one of the module's paths (the duplicate-path rule): conformance reports both;
+- `render.environment` serves the core's `templates/<module>/` under the `<module>/` prefix, after the
+  product's own `templates/` (a product template of the same name replaces it, §4.6);
+- `compose` keeps `core.schema.json`'s `$defs/optional-modules/<module>` and merges it under the product's
+  as for a core module; for any other product the composed `core.schema.json` has no `optional-modules`;
+- `handlers.registry` adds the module's handlers, and `engine.build` adds its context value.
+
+A product's own module may have the same name as an optional core module it does not opt into: nothing of
+the core's is then loaded for it.
+
 ### 4.3 Manifest fragments
 
-These live at `data/manifest.d/*.json` in the product root. The core ships none. A fragment is
+These live at `data/manifest.d/*.json` in the product root. The core ships only the optional core modules'
+(`<module>.json`, read for a product that opts in, §4.2). A fragment is
 `{"$comment"?, "entries"?, "retire"?, "floors"?}`, and fragments are united in file-name order.
 
 **Entry keys.** Unknown keys are refused, as `ManifestError`:
@@ -764,6 +796,7 @@ These live at `data/manifest.d/*.json` in the product root. The core ships none.
 | `relock_when` | list of paths | **new**: phase B runs the lock command when one of these was written. Frappe value: `tools/uv.lock` → `["tools/pyproject.toml"]` |
 | `floors` | string | **new**: the floors kind a lock handler checks (Frappe value `"uv"`) |
 | `phase` | `a` \| `b` | `a` = written before `nix flake lock` |
+| `executable` | bool | **new** (§16.C), `whole` only: sync sets the file's executable bits wherever it has read bits, and `--check` reports a copy without the owner's bit as drift (§5.2) |
 | `block` | name `^[a-z0-9][a-z0-9-]*$` | **new**, `sentinel` only |
 | `seed_template` | string | **new**, `sentinel` only: rendered when the file is missing; it must contain the anchor (for `nix-attrset`, the attrset path). Without it a missing file is exit 2 (§5.6.2) |
 | `anchor` | `eof` \| `nix-attrset <path>` \| `toml-array <table.key>` | **new**, `sentinel` only (§5.6) |
@@ -852,8 +885,9 @@ class DataRoots:
 - **Schemas.** `schema.load(product, name)` returns the composed document for the three composed names, unless the
   product ships the file; otherwise `roots.path(f"schema/{name}")`. A `$ref` file part `"x.json"` resolves the
   same way, so `core.schema.json` refers to the product's `modules.schema.json`.
-- **Jinja.** `render.environment(product)` uses a `ChoiceLoader` over the `templates/` directory of each root,
-  product first, with the fixed configuration. `profile_environment(product, directory)` is frappe's
+- **Jinja.** `render.environment(product)` uses a `ChoiceLoader`: the product's `templates/`, then the core's
+  `templates/<module>/` of each optional core module the product opts into, under the `<module>/` prefix (§4.2),
+  with the fixed configuration. `profile_environment(product, directory)` is frappe's
   `_NoLinkLoader` environment with the product's filters. Both are cached per `(product, directory)`.
 - **Other caches.** The manifest, snapshots and repo-policy reads are also cached per product.
 
@@ -937,7 +971,13 @@ the strategy's base. `engine.build` dispatches as frappe did:
 
 ### 5.2 `whole` and local regions
 
-These are unchanged except for the parameterised markers:
+**Executable files.** An entry with `executable` (§4.3) marks its live item `executable`. Sync's apply sets
+`x` wherever `r` is set (`mode | (mode & 0o444) >> 2`) each time it writes the file, and also when only the bits
+are missing. A file on disk without the owner's executable bit is drift (`Item.chmod`, counted by
+`Item.changes`) even when its text is clean, with the problem `not executable (sync sets its executable
+bits)`. `git add` then records mode 100755.
+
+Local regions are unchanged except for the parameterised markers:
 
 - regions parse and splice by name;
 - an unknown, duplicate or unbalanced region is exit 2;
@@ -3213,3 +3253,60 @@ head_sha)` are §16.A G2's.
 `engine.rollout_workflow` (`""` → none; a relative POSIX path, checked in `__post_init__`) is on `Engine`, as it
 describes the engine repository; frappe-nix sets `".github/workflows/rollout.yml"`. The parity harness compares
 `rollout_bot` with frappe-nix-tools' over the same contents-API answers.
+
+### 16.C executable files and optional core modules (claude-code)
+
+**Why.** frappe-nix#369 adds a `claude-code` module: Claude Code's PreToolUse hook that runs the repository's prek
+hooks (and its commit-msg hooks) before a `git commit`, because prek runs on `git commit` only in a clone where
+someone ran `prek install`. Nothing in it is Frappe's, so it moves into the core instead of into the frappe
+plugin, where odoo-nix and wordpress-nix can take it too. It needs a manifest key the core lacked (G13), and the
+core had no way to ship a module a product may leave out: core modules are the six every product must include
+(§4.2), and the core shipped no manifest fragments (§4.3).
+
+**G13, the `executable` key.** §4.3's entry key and §5.2's paragraph. `Entry.executable` (only on `whole`, else
+`ManifestError`); `Item.executable` and `Item.chmod`; `engine.mark_executable` on the live entry's item;
+`commands/sync._apply` writes when the text differs and chmods `x` wherever `r` when the item is executable.
+
+**Optional core modules.** §4.2's paragraph and §3.2's rule: `Modules.core_optional` opts in;
+`product.CORE_OPTIONAL_MODULES` lists the modules and their handler names; `scaffold/optional.py` adds their
+handlers and context values. A product that does not opt in sees nothing new: no fragment (so no path clash with
+odoo-nix's own `.claude/settings.json`, which its `ide.agents` writes whole), no template, no `core.schema.json`
+key, no handler name, no context key.
+
+**The `claude-code` module** (`scaffold/claude_code.py`, `data/manifest.d/claude-code.json`,
+`data/templates/claude-code/prek-pre-commit.sh`):
+
+- Parameters `enable` (false) and `timeout` (600 s, the hook's Claude Code timeout).
+- `.claude/hooks/prek-pre-commit.sh`: `whole`, `header: none`, `executable`. The script needs its shebang on line
+  1, so the managed header line is line 2, from `render.header(product, "shell", False)` (the product's
+  markers). Its other product values come from `identity`: the docs line from `docs_url` (dropped when empty), the
+  dev-shell probe `command -v <identity.cli>`, and `<env_prefix>_PREK_OUT`, the variable it hands prek's output
+  through. The failure messages name no product's hooks.
+- `.claude/settings.json`: `json-merge` with the core handler `claude-settings`, which owns only the hook group whose
+  command runs the script (frappe's `scaffold/claude_code.merge`, unchanged). Every other key is the checkout's; a
+  file that held only the hook is deleted when the hook goes; while the entry is not live, a file the merge can't
+  read is left alone.
+- **Live condition.** Both entries have `when: claude_code.live`: true when a manifest entry renders
+  `.pre-commit-config.yaml` (one of its modules on and its `when` true), or, when no entry manages that path, the
+  checkout tracks one of its own. It is computed in `engine.build` after the context (it evaluates other entries'
+  `when`), so it is the same on every machine and in `--check`. For frappe it equals `precommit_live`, the `when`
+  of frappe's `.pre-commit-config.yaml` entry. A product without a managed config (none today) gets the hook as
+  soon as the checkout commits its own config.
+- **`.gitignore`.** The products write `.gitignore` differently (frappe's legacy blocks, odoo-nix's and
+  wordpress-nix's sentinel blocks), so the core has no `.gitignore` entry. The context value carries the lines
+  instead: `claude_code.gitignore` is `claude_code.GITIGNORE` (a comment and `/.claude/settings.local.json`)
+  while the module is on, else `""`. A product appends it in its own block (a template:
+  `{% if claude_code.gitignore %}…{% endif %}`; a handler: the constant), so the line goes with the module.
+- The context value `claude_code` also holds `script`, `managed`, `docs`, `cli` and `env`.
+
+**Byte parity with #369.** Rendered for a stub product with frappe-nix's identity and markers, the settings file
+(new, merged into a file with other hooks, either timeout), the hook command and the `.gitignore` lines (frappe's
+starts with one more blank line, which its block adds) are byte-identical. So are the script's shebang, header
+line, dev-shell probe and variable name. The script differs in five lines, each on purpose: the docs line is
+`identity.docs_url` (frappe's names its `managed-files.md` page); the header comment and the bare-prek notice say
+"the dev shell", not "the app's dev shell"; the failure text says "Some hooks (the formatters)" instead of naming
+`ruff-format, oxfmt, ssort`; and a comment says "(a license header)" instead of `validate_copyright`.
+A product that wants its own wording ships `templates/claude-code/prek-pre-commit.sh` (§4.6).
+
+**Checks.** `tests/test_claude_code.py`; `lib.standards.check` puts shellcheck on PATH, and the suite runs it on
+the rendered script.
