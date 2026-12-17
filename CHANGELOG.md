@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.15.0](https://github.com/Avunu/devops-nix/compare/v1.14.0...v1.15.0) (2026-12-17)
+
+
+### Features
+
+* **lib:** lib.mailpit, one Mailpit command line for every product's dev shell ([#133](https://github.com/Avunu/devops-nix/issues/133)) ([e3cdac8](https://github.com/Avunu/devops-nix/commit/e3cdac8b7c84b28ae2862444b16e88f78c487829))
+
 ## [1.14.0](https://github.com/Avunu/devops-nix/compare/v1.13.0...v1.14.0) (2026-12-17)
 
 
