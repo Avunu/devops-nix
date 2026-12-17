@@ -626,7 +626,9 @@ class TestExtraSteps(FakeCase):
         want = list(CORE_STEPS)
         i = want.index("relock-inputs") + 1
         want[i:i] = ["relock-extras", "after-extras", "relock-more"]
-        want += ["verify-extras", "contract", "contract-check"]
+        j = want.index("drift") + 1
+        want[j:j] = ["verify-extras"]
+        want += ["contract", "contract-check"]
         # "after-extras" follows relock-extras, so relock-more comes after it.
         self.assertEqual(list(sub.choices), want)
         self.assertEqual([a.dest for a in sub._choices_actions], want)

@@ -41,11 +41,11 @@ the core ships so far (DESIGN §12: stages 3, 4 and 8):
   after ``--only``): ``<cli> --help`` and the ``--help`` of every core command and
   subcommand frappe has, byte for byte. ``repo --help`` is compared without the core's
   new ``targets`` line and ``ci --help`` without its new ``bump`` and
-  ``apply-relock-patch`` lines. frappe's own ``ci`` steps (``relock-doctypes``,
-  ``verify-rollout-patch``, ``rollout-contract``) are registered through
-  ``ci.extra_steps``, each a stand-in copied from frappe's parser and placed after the
-  step frappe lists before it, so ``ci --help`` checks the seam places them as frappe
-  does. The ``ci`` steps take new flags (``--engine-repo``, ``--param``, ``--set``), so
+  ``apply-relock-patch`` lines. frappe's own ``ci`` step (``relock-doctypes``) is
+  registered through ``ci.extra_steps``, a stand-in copied from frappe's parser and
+  placed after the step frappe lists before it, so ``ci --help`` checks the seam places
+  it as frappe does; ``verify-rollout-patch`` and ``rollout-contract`` are core steps
+  (DESIGN §16.B). The ``ci`` steps take new flags (``--engine-repo``, ``--param``, ``--set``), so
   for each step frappe has the comparison is that the product has it and accepts every
   one of frappe's flags (through ``ci.arg_aliases``, ``--pilot-assets`` as the constant
   alias ``--dispatch-after assets.yml``), the contract its reusable workflows need.
@@ -55,6 +55,10 @@ the core ships so far (DESIGN §12: stages 3, 4 and 8):
   under both policies and with and without the engine repository; ``nix_verdict`` with
   ``locks``; and ``automerge.apply``/``hold`` on both sides against one fake GitHub:
   the ``gh`` calls (comment texts included), what they print, and the errors.
+
+- **rollout bot** (DESIGN §16.B G10): ``repo rollout``'s ``rollout_bot`` with the
+  product's ``engine.rollout_workflow`` set to frappe's ``ROLLOUT_WORKFLOW``, against
+  frappe-nix-tools' over the same contents-API answers: the bot and the endpoint read.
 
 It prints one line per comparison and exits 1 when any differs.
 """
@@ -75,6 +79,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 
@@ -131,6 +136,7 @@ def frappe_product():
 
     import frappe_nix_tools
     from frappe_nix_tools import cli as frappe_cli
+    from frappe_nix_tools.commands.repo import rollout as frappe_rollout
     from frappe_nix_tools.common import pyproject as frappe_pyproject
     from frappe_nix_tools.common import repo_policy as frappe_repo_policy
     from standards_core.product import FirstOptIn, Identity, Markers
@@ -169,8 +175,16 @@ def frappe_product():
         gates=tuple(frappe_repo_policy.GATE_ORDER),
         labels=MappingProxyType(FRAPPE_LABELS),
     )
+    engine = dataclasses.replace(
+        STUB.engine, rollout_workflow=frappe_rollout.ROLLOUT_WORKFLOW
+    )
     return dataclasses.replace(
-        STUB, identity=identity, markers=markers, first_opt_in=first_opt_in, ci=ci
+        STUB,
+        identity=identity,
+        markers=markers,
+        first_opt_in=first_opt_in,
+        ci=ci,
+        engine=engine,
     )
 
 
@@ -223,6 +237,43 @@ def reports(results: Results, product) -> None:
                 token = re.compile(r"[0-9a-f]{32}")
                 core, frappe = token.sub("T", core), token.sub("T", frappe)
             results.same(f"report {fmt} exit {code}", core, frappe)
+
+
+def rollout_bots(results: Results, product) -> None:
+    """``repo rollout``'s bot: the core reads ``engine.rollout_workflow`` (frappe's
+    ``ROLLOUT_WORKFLOW``) as frappe does, for the same contents-API answers."""
+    import base64
+
+    from frappe_nix_tools.commands.repo import rollout as frappe_rollout
+    from frappe_nix_tools.common import github as frappe_github
+    from standards_core.commands.repo import rollout
+    from standards_core.common import github
+
+    def contents(text: str) -> dict:
+        return {"content": base64.b64encode(text.encode()).decode()}
+
+    answers = {
+        "bot": contents("env:\n  BOT: avunu-release-manager[bot]\n"),
+        "not a bot": contents("env:\n  BOT: someone\n"),
+        "no env": contents("on: push\n"),
+        "not yaml": contents("env: [\n"),
+        "missing": None,
+        "not base64": {"content": "!!"},
+    }
+    locked = {"owner": "Avunu", "repo": "frappe-nix"}
+    for name, answer in answers.items():
+        seen: list[list[str]] = [[], []]
+
+        def fake(i, answer=answer, seen=seen):
+            return lambda endpoint: seen[i].append(endpoint) or answer
+
+        with (
+            mock.patch.object(github, "get_or_none", side_effect=fake(0)),
+            mock.patch.object(frappe_github, "get_or_none", side_effect=fake(1)),
+        ):
+            core = rollout.rollout_bot(product, locked, "v1.2.0")
+            frappe = frappe_rollout.rollout_bot(locked, "v1.2.0")
+        results.same(f"repo rollout bot ({name})", (core, seen[0]), (frappe, seen[1]))
 
 
 def _run(main, argv: list[str], cwd: Path) -> tuple[int, str, str]:
@@ -509,6 +560,7 @@ FRAPPE_ARG_ALIASES = {
     "--docs-patterns": "--param docs-patterns",
     "--frappe-major": "--set frappe-major",
     "--pilot-assets": "--dispatch-after assets.yml",
+    "--frappe-nix-lock": "--engine-lock",
 }
 # The core's sync flags around which frappe-nix adds its own (DESIGN §6.2).
 FRAPPE_SYNC_FLAGS = ("--init-listing", "--frappe-version", "--site")
@@ -965,6 +1017,7 @@ def main(argv: list[str]) -> int:
     repo_policy(results, product)
     help_texts(results, product)
     automerge_parity(results, product)
+    rollout_bots(results, product)
     with tempfile.TemporaryDirectory() as tmp:
         commands(results, product, Path(tmp))
         first_opt_in(results, product, Path(tmp))
