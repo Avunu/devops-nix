@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.14.0](https://github.com/Avunu/devops-nix/compare/v1.13.0...v1.14.0) (2026-12-17)
+
+
+### Features
+
+* **standards:** catch the ci steps up with frappe-nix-tools (G1–G9) ([#128](https://github.com/Avunu/devops-nix/issues/128)) ([20105a7](https://github.com/Avunu/devops-nix/commit/20105a7a4fface5290238c278ed05dc0c49854b9))
+* **standards:** executable manifest entries and the claude-code optional core module (G13) ([#130](https://github.com/Avunu/devops-nix/issues/130)) ([73849bf](https://github.com/Avunu/devops-nix/commit/73849bff15989e2e0f7fa865cb898a69c7438ecf))
+* **standards:** one rolling release channel and the deprecation table (G14) ([#131](https://github.com/Avunu/devops-nix/issues/131)) ([e1a839d](https://github.com/Avunu/devops-nix/commit/e1a839d9ab2a14a356a39984deb6fa2310beea54))
+* **standards:** release-driven rollout and the rollout-patch verifier (G10–G12) ([#129](https://github.com/Avunu/devops-nix/issues/129)) ([81e532f](https://github.com/Avunu/devops-nix/commit/81e532f8f4d1e584c7eb5a738a11ea2b4e33db1d))
+
+
+### Bug Fixes
+
+* **deps:** bump googleapis/release-please-action ([#127](https://github.com/Avunu/devops-nix/issues/127)) ([bc80a46](https://github.com/Avunu/devops-nix/commit/bc80a463238cd9d213fb7477516bf922dac6f0c4))
+
 ## [1.13.0](https://github.com/Avunu/devops-nix/compare/v1.12.0...v1.13.0) (2026-12-16)
 
 
