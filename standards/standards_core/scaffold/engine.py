@@ -502,7 +502,12 @@ def previous(
     try:
         profile_doc, _ = _profile_at(product, root, "HEAD", doc, profile_dir)
         resolved = config.resolve_doc(
-            product, doc, root=root, checkout=checkout, profile_doc=profile_doc
+            product,
+            doc,
+            root=root,
+            checkout=checkout,
+            profile_doc=profile_doc,
+            quiet=True,
         )
     except Exception:  # noqa: BLE001 — a state that does not resolve tells nothing
         return None
@@ -595,7 +600,12 @@ def history(
         if state not in elsewhere:
             try:
                 resolved = config.resolve_doc(
-                    product, doc, root=root, checkout=checkout, profile_doc=profile_doc
+                    product,
+                    doc,
+                    root=root,
+                    checkout=checkout,
+                    profile_doc=profile_doc,
+                    quiet=True,
                 )
             except Exception:  # noqa: BLE001, S112 — a state that no longer resolves tells nothing
                 continue
@@ -619,6 +629,7 @@ def history(
                 checkout=checkout,
                 profile_doc=profile_doc,
                 on_github=True,
+                quiet=True,
             )
         except Exception:  # noqa: BLE001, S112 — as above
             continue

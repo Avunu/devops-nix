@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import re
 import string
 from collections.abc import Callable, Mapping, Sequence
@@ -123,6 +124,51 @@ def _extra_step_problems(steps: Sequence[Any]) -> list[str]:
                 " listed before it"
             )
         seen.append(step.name)
+    return out
+
+
+_KEY_PATH = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
+
+
+def _deprecation_problems(mods: Modules) -> list[str]:
+    """``modules.renamed``, ``modules.removed`` and ``modules.deprecation_days`` (§3.2):
+    dotted paths, ISO dates, each old key once, and no chain or overlap."""
+    out: list[str] = []
+    olds: set[str] = set()
+    for item in mods.renamed:
+        where = f"modules.renamed {item.old!r}"
+        for path in (item.old, item.new):
+            if not _KEY_PATH.fullmatch(path):
+                out.append(f"{where}: {path!r} is not a dotted key path")
+        if item.old == item.new:
+            out.append(f"{where}: renamed to itself")
+        if item.old in olds:
+            out.append(f"{where}: listed twice")
+        olds.add(item.old)
+        try:
+            datetime.date.fromisoformat(item.since)
+        except ValueError:
+            out.append(f"{where}: since {item.since!r} is not YYYY-MM-DD")
+    for item in mods.renamed:
+        if item.new in olds:
+            out.append(
+                f"modules.renamed {item.old!r}: its new name {item.new!r} is renamed"
+                " too; point it at the final name"
+            )
+    gone: set[str] = set()
+    for item in mods.removed:
+        where = f"modules.removed {item.key!r}"
+        if not _KEY_PATH.fullmatch(item.key):
+            out.append(f"{where}: not a dotted key path")
+        if item.key in gone:
+            out.append(f"{where}: listed twice")
+        if item.key in olds:
+            out.append(f"{where}: also in modules.renamed; keep it in one")
+        if not item.message.strip():
+            out.append(f"{where}: the message is empty; name the replacement")
+        gone.add(item.key)
+    if mods.deprecation_days <= 0:
+        out.append("modules.deprecation_days must be positive")
     return out
 
 
@@ -262,6 +308,25 @@ class Paths:
 
 
 @dataclass(frozen=True)
+class Renamed:
+    """A configuration key moved to a new name (DESIGN §16.D): its value maps to
+    ``new`` and resolution warns. Both set in one document is exit 2."""
+
+    old: str  # dotted key path, "checks.docs-url"
+    new: str  # dotted key path, "docs.url"
+    since: str  # "YYYY-MM-DD": the release that renamed it; the window starts here
+
+
+@dataclass(frozen=True)
+class Removed:
+    """A configuration key that is gone: set anywhere, it is exit 2 with ``message``,
+    which names what replaced it (DESIGN §16.D)."""
+
+    key: str  # dotted key path
+    message: str  # "renamed to docs.url on 2026-09-01"
+
+
+@dataclass(frozen=True)
 class Modules:
     # every module, in documentation order; must include CORE_MODULES (§4.2)
     names: tuple[str, ...]
@@ -277,6 +342,12 @@ class Modules:
     resolved_from_profile: tuple[str, ...] = ()
     # the module every opted-in checkout has on (enable = false is exit 2)
     required: str = "dev-shell"
+    # keys of profiles and checkout tables renamed: alias with a warning (§16.D)
+    renamed: tuple[Renamed, ...] = ()
+    # keys refused with a message naming their replacement (§16.D)
+    removed: tuple[Removed, ...] = ()
+    # days a rename warns before conformance asks for it in `removed`
+    deprecation_days: int = 90
     # the optional core modules the product opts into (CORE_OPTIONAL_MODULES, §4.2);
     # each is also in ``names``, where the product places it
     core_optional: tuple[str, ...] = ()
@@ -647,6 +718,7 @@ class Product:
                 out.append(f"modules.github_only names {name!r}, not a module")
         if mods.required not in seen:
             out.append(f"modules.required {mods.required!r} is not a module")
+        out += _deprecation_problems(mods)
         if len(set(mods.core_optional)) != len(mods.core_optional):
             out.append("modules.core_optional lists a module twice")
         for name in mods.core_optional:

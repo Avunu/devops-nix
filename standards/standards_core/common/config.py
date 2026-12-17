@@ -7,10 +7,14 @@ steps, ``repo apply`` and ``repo audit``.
    ``NotOptedIn`` and the caller decides what that means.
 2. Load the layers, lowest first: the built-in profile (``profile`` itself when it
    names one, else the org profile's ``extends``; plain ``recommended`` is the newest
-   snapshot), the org profile (from the locked ``standards-profile`` input, or
-   ``./<dir>`` in the checkout's own tree), and the checkout's table.
-3. Validate each layer on its own: the profile schema for the first two (app-only keys
-   refused), the app schema for the third (profile-only keys refused).
+   snapshot, and a named snapshot ``recommended@<minor>`` resolves to it with a
+   warning listing the defaults that differ), the org profile (from the locked
+   ``standards-profile`` input, or ``./<dir>`` in the checkout's own tree), and the
+   checkout's table.
+3. Apply the deprecation table to the org profile and the checkout's table
+   (``migrate``): a renamed key moves to its new name with a warning, a removed key is
+   exit 2. Then validate each layer on its own: the profile schema for the first two
+   (app-only keys refused), the app schema for the third (profile-only keys refused).
 4. Merge: tables key by key, recursively; scalars and arrays replaced whole. The
    ``resolved_from_profile`` lists (``[[retire]]``, ``[[extra-files]]`` and the
    product's) come only from the org profile.
@@ -24,12 +28,16 @@ steps, ``repo apply`` and ``repo audit``.
 from __future__ import annotations
 
 import copy
+import datetime
+import re
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
+import tomlkit
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
@@ -39,7 +47,7 @@ from standards_core.common.pins import pin_path
 from standards_core.common.report import ConfigError, EnvError
 
 if TYPE_CHECKING:
-    from standards_core.product import Product
+    from standards_core.product import Product, Removed, Renamed
     from standards_core.scaffold.context import Checkout
 
 PROFILE_SCHEMA = schema.PROFILE
@@ -95,6 +103,12 @@ class Resolved:
     repo_host: str | None = None
     notices: list[str] = field(default_factory=list)
     product: Product | None = field(default=None, repr=False, compare=False)
+    # the deprecation warnings resolution printed (or, quiet, would have printed)
+    warnings: list[str] = field(default_factory=list)
+    # the built-in layer's file stem ("recommended@2.0") and the name it was asked by
+    # ("recommended", "recommended@1.0", or "minimal")
+    builtin: str = ""
+    builtin_ref: str = ""
 
     def source(self, key: str) -> str:
         """The layer that set ``key`` (or one of its parents), else ``default``."""
@@ -144,8 +158,16 @@ class Resolved:
 # a deployment project (a site or other deployed repository: no release flow, so no
 # release tool, tags or release branch), which a product ships only when it has such
 # targets (DESIGN §4.4).
+#
+# One rolling channel (DESIGN §16.D): only `minimal` and the plain family names are
+# selectable. The snapshot files stay as data: the newest is what the family means, and
+# the older ones are what the changed-defaults warning and a named snapshot's warning
+# compare against. A named snapshot (`recommended@1.0`) resolves to its family with a
+# warning that lists each default that differs; a product retires an old snapshot by
+# deleting its file, after which the name still resolves, with the warning alone.
 FAMILIES = ("recommended", "deployment")
 DEPLOYMENT = "deployment"
+_SNAPSHOT = re.compile(r"(?P<family>[a-z]+)@[0-9]+\.[0-9]+")
 
 
 @cache
@@ -176,8 +198,16 @@ def family_of(name: str) -> str | None:
     return None
 
 
+def snapshot_family(name: str) -> str | None:
+    """The family of a named snapshot (``recommended@1.0``); ``None`` for any other
+    name, a plain family name included."""
+    m = _SNAPSHOT.fullmatch(name)
+    return m["family"] if m and m["family"] in FAMILIES else None
+
+
 def builtin_names(product: Product) -> list[str]:
-    """``minimal`` and every snapshot of each family, oldest first within a family."""
+    """``minimal`` and every snapshot file of each family, oldest first within a
+    family: the data, not what a checkout names (``listed_names``)."""
     out = ["minimal"]
     for family in FAMILIES:
         snapshots = _snapshots(product, family)
@@ -185,17 +215,24 @@ def builtin_names(product: Product) -> list[str]:
     return out
 
 
+def listed_names(product: Product) -> list[str]:
+    """The built-in profiles a checkout or an org profile's ``extends`` names:
+    ``minimal`` and each family's plain name."""
+    return ["minimal", *families(product)]
+
+
 def builtin_name(product: Product, name: str) -> str:
-    """The file stem a built-in profile name means: a plain family name (``recommended``)
-    is its newest snapshot."""
-    if name in FAMILIES:
-        snapshots = _snapshots(product, name)
-        if not snapshots:
-            raise ConfigError(f"{product.identity.name} ships no {name} snapshot")
-        return snapshots[max(snapshots)]
-    if name in builtin_names(product):
+    """The file stem a built-in profile name means: a family name, plain or a named
+    snapshot (retired: ``snapshot_lines`` warns), is the family's newest snapshot."""
+    if name == "minimal":
         return name
-    names = ", ".join([*families(product), *builtin_names(product)])
+    family = name if name in FAMILIES else snapshot_family(name)
+    if family is not None:
+        snapshots = _snapshots(product, family)
+        if not snapshots:
+            raise ConfigError(f"{product.identity.name} ships no {family} snapshot")
+        return snapshots[max(snapshots)]
+    names = ", ".join(listed_names(product))
     raise ConfigError(f"no built-in profile {name!r} (built-ins: {names})")
 
 
@@ -206,13 +243,244 @@ def _builtin_doc(product: Product, stem: str) -> dict:
 
 
 def builtin_profile(product: Product, name: str) -> tuple[str, dict]:
-    """``(stem, document)`` of a built-in profile; an unknown name is a ``ConfigError``."""
+    """``(stem, document)`` of the built-in profile ``name`` resolves to; an unknown
+    name is a ``ConfigError``."""
     stem = builtin_name(product, name)
     return stem, copy.deepcopy(_builtin_doc(product, stem))
 
 
+def load_builtin(product: Product, stem: str) -> dict:
+    """The snapshot file ``stem`` as it is shipped (an old one included), with the
+    deprecation table applied quietly (``migrate(strict=False)``), so that it compares
+    key for key with the newest."""
+    if stem not in builtin_names(product):
+        raise ConfigError(f"{product.identity.name} ships no profile {stem}")
+    doc, _ = migrate(product, _builtin_doc(product, stem), stem, strict=False)
+    return doc
+
+
 def is_builtin(profile: str) -> bool:
     return profile == "minimal" or family_of(profile) is not None
+
+
+def _toml_value(value: Any) -> str:
+    """``value`` as TOML writes it on one line."""
+    if isinstance(value, dict):
+        inner = ", ".join(
+            f"{tomlkit.key(k).as_string()} = {_toml_value(v)}" for k, v in value.items()
+        )
+        return "{ " + inner + " }" if inner else "{}"
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_value(v) for v in value) + "]"
+    return tomlkit.item(value).as_string()
+
+
+def flat(doc: Any, prefix: str = "") -> dict[str, Any]:
+    """A profile document's values by dotted key, without the top-level ``name``,
+    ``description`` and ``schema``."""
+    if isinstance(doc, dict):
+        out: dict[str, Any] = {}
+        for key, value in doc.items():
+            if prefix == "" and key in ("name", "description", "schema"):
+                continue
+            out.update(flat(value, f"{prefix}.{key}" if prefix else key))
+        return out
+    return {prefix: doc}
+
+
+def differences(old: dict, new: dict) -> list[tuple[str, Any, Any]]:
+    """``(key, old value, new value)`` for each value two profile documents set
+    differently (``None``: not set)."""
+    a, b = flat(old), flat(new)
+    keys = sorted(set(a) | set(b))
+    return [(k, a.get(k), b.get(k)) for k in keys if a.get(k) != b.get(k)]
+
+
+def keep_lines(diffs: list[tuple[str, Any, Any]]) -> list[str]:
+    """``key = <old value>`` for each difference whose old value was set: the line that
+    keeps it."""
+    return [f"{k} = {_toml_value(a)}" for k, a, _ in diffs if a is not None]
+
+
+def snapshot_lines(product: Product, name: str, label: str) -> list[str]:
+    """The warning for a named snapshot (``recommended@1.0``), which resolves to its
+    family: each default that differs from the snapshot, and the lines that keep the
+    old values. Empty for any other name."""
+    family = snapshot_family(name)
+    if family is None:
+        return []
+    identity = product.identity
+    stem = builtin_name(product, name)
+    head = (
+        f'{label}: "{name}" names a frozen snapshot; snapshots are retired, so it'
+        f' resolves to "{family}" ({stem} in {identity.distribution}'
+        f' {identity.version}): write "{family}"'
+    )
+    if name not in builtin_names(product):
+        return [
+            (
+                f"{head}. {name} is not shipped, so the defaults that differ are not"
+                f" listed ({identity.cli} profile show --explain shows each value)"
+            )
+        ]
+    diffs = differences(load_builtin(product, name), load_builtin(product, stem))
+    if not diffs:
+        return [f"{head}. No default differs."]
+    keep = keep_lines(diffs)
+    lines = [f"{head}. Defaults that differ from {name}:"]
+    lines += [f"  {k}: {a!r} → {b!r}" for k, a, b in diffs]
+    if keep:
+        lines.append("to keep an old value, set it:")
+        lines += [f"  {line}" for line in keep]
+    return lines
+
+
+# --- per-major profile branches (DESIGN §16.D) -------------------------------------------
+
+_PER_MAJOR_PATH = re.compile(r"(?P<base>(?:github|gitlab):[^/?#]+/[^/?#]+)/v[0-9]+")
+_PER_MAJOR_QUERY = re.compile(r"(?P<key>[?&]ref=)(?:refs/heads/)?v[0-9]+(?=&|$)")
+
+
+def per_major_ref(ref: str) -> str | None:
+    """The reference an org profile on a per-major branch (``…/v2``, ``?ref=v2``)
+    should follow instead, on ``release``; ``None`` for any other reference."""
+    m = _PER_MAJOR_PATH.fullmatch(ref)
+    if m:
+        return f"{m['base']}/release"
+    if ref.startswith("git+https://") and _PER_MAJOR_QUERY.search(ref):
+        return _PER_MAJOR_QUERY.sub(lambda q: f"{q['key']}release", ref, count=1)
+    return None
+
+
+def per_major_line(ref: str, label: str) -> str | None:
+    """The warning for a profile reference on a per-major branch, or ``None``."""
+    to = per_major_ref(ref)
+    if to is None:
+        return None
+    return (
+        f"{label}: {ref!r} follows a per-major profile branch; per-major profile"
+        f" branches are retired and stop moving: follow /release ({to!r})"
+    )
+
+
+# --- deprecations (DESIGN §16.D) ---------------------------------------------------------
+
+# Renames and removals of the core's own keys; a product's follow them.
+CORE_RENAMED: tuple[Renamed, ...] = ()
+CORE_REMOVED: tuple[Removed, ...] = ()
+
+# The warnings already printed in this process, each by its key: once each.
+_WARNED: set[tuple[str, str]] = set()
+
+
+def renamed(product: Product) -> tuple[Renamed, ...]:
+    return (*CORE_RENAMED, *product.modules.renamed)
+
+
+def removed(product: Product) -> tuple[Removed, ...]:
+    return (*CORE_REMOVED, *product.modules.removed)
+
+
+def window_end(product: Product, item: Renamed) -> datetime.date:
+    """The last day of a rename's deprecation window: ``since`` plus
+    ``modules.deprecation_days``."""
+    since = datetime.date.fromisoformat(item.since)
+    return since + datetime.timedelta(days=product.modules.deprecation_days)
+
+
+def expired(product: Product, today: datetime.date | None = None) -> list[Renamed]:
+    """The renames whose window is over, which conformance asks to see moved to
+    ``modules.removed``."""
+    today = today or datetime.date.today()
+    return [item for item in renamed(product) if window_end(product, item) < today]
+
+
+def _find(doc: dict, path: str) -> bool:
+    node: Any = doc
+    for part in path.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return False
+        node = node[part]
+    return True
+
+
+def _pop(doc: dict, path: str) -> Any:
+    """Remove the key ``path`` names, and each parent table that leaves empty."""
+    parts = path.split(".")
+    chain = [doc]
+    for part in parts[:-1]:
+        chain.append(chain[-1][part])
+    value = chain[-1].pop(parts[-1])
+    for parent, part in zip(reversed(chain[:-1]), reversed(parts[:-1]), strict=True):
+        if parent[part]:
+            break
+        del parent[part]
+    return value
+
+
+def _put(doc: dict, path: str, value: Any, label: str) -> None:
+    parts = path.split(".")
+    node = doc
+    for i, part in enumerate(parts[:-1]):
+        node = node.setdefault(part, {})
+        if not isinstance(node, dict):
+            where = ".".join(parts[: i + 1])
+            raise ConfigError(
+                f"{label}: {where} is not a table, so {path} can't be set"
+            )
+    node[parts[-1]] = value
+
+
+def migrate(
+    product: Product, doc: dict, label: str, *, strict: bool = True
+) -> tuple[dict, list[str]]:
+    """``doc`` (a profile document or a checkout's table) with the deprecation table
+    applied, and a warning for each renamed key it set.
+
+    A renamed key's value moves to its new key. A removed key, or a renamed key set
+    beside its new name, is exit 2, each one named. ``strict=False`` reads an old
+    built-in snapshot: a removed key is dropped, and the new name wins over the old.
+    ``doc`` itself is not changed."""
+    doc = copy.deepcopy(doc)
+    errors: list[str] = []
+    warnings: list[str] = []
+    for gone in removed(product):
+        if not _find(doc, gone.key):
+            continue
+        if strict:
+            errors.append(f"{label}: {gone.key} was removed: {gone.message}")
+        else:
+            _pop(doc, gone.key)
+    for item in renamed(product):
+        if not _find(doc, item.old):
+            continue
+        if _find(doc, item.new):
+            if strict:
+                errors.append(
+                    f"{label}: {item.old} and {item.new} are both set: {item.old} is"
+                    f" the old name of {item.new}; remove {item.old}"
+                )
+            else:
+                _pop(doc, item.old)
+            continue
+        _put(doc, item.new, _pop(doc, item.old), label)
+        warnings.append(
+            f"{label}: {item.old} is renamed to {item.new} (since {item.since}): set"
+            f" {item.new} instead; the old name may be refused after"
+            f" {window_end(product, item).isoformat()}"
+        )
+    if errors:
+        raise ConfigError("deprecated keys:\n  " + "\n  ".join(errors))
+    return doc, warnings
+
+
+def warn(product: Product, key: tuple[str, str], lines: list[str]) -> None:
+    """Print ``lines`` on stderr as warnings, once per ``key`` in this process."""
+    if not lines or key in _WARNED:
+        return
+    _WARNED.add(key)
+    for line in lines:
+        print(f"{product.identity.name}: warning: {line}", file=sys.stderr)
 
 
 # --- layers ------------------------------------------------------------------------------
@@ -498,6 +766,8 @@ def resolve_doc(
     profile_doc: dict | None = None,
     on_github: bool | None = None,
     provisional: bool = False,
+    where: str | None = None,
+    quiet: bool = False,
 ) -> Resolved:
     """Resolve a parsed config file (DESIGN §4.4).
 
@@ -512,6 +782,12 @@ def resolve_doc(
     ``provisional`` resolves the table over ``minimal`` in place of an org profile not
     locked yet (phase A): a module need that profile may meet is left to the full
     resolution (``_modules``).
+
+    The deprecation warnings (a renamed key, a named snapshot, a per-major profile
+    branch, DESIGN §16.D) are printed on stderr once per key and process, naming
+    ``where`` (the config file; default ``identity.config_file``), and kept in
+    ``Resolved.warnings``; ``quiet`` only keeps them, for a committed state that is not
+    the one being worked on.
     """
     identity = product.identity
     if root is None and checkout is not None:
@@ -519,17 +795,21 @@ def resolve_doc(
     app = pyproject.tool_table(product, doc)
     if app is None:
         raise NotOptedIn(product)
+    app_label = f"{where or identity.config_file} [tool.{identity.table}]"
+    app, warnings = migrate(product, app, app_label)
     validate_app(product, app)
-    app = copy.deepcopy(app)
     name = app.get("profile", "minimal")
 
     layers: list[tuple[str, dict]] = []
     org_doc: dict | None = None
     profile_info = {"name": "", "source": "builtin", "rev": ""}
     if is_builtin(name):
+        builtin_ref, builtin_label = name, f"{app_label} profile"
         stem, base = builtin_profile(product, name)
         profile_info["name"] = stem
     else:
+        line = per_major_line(name, f"{app_label} profile")
+        warnings += [line] if line else []
         if profile_doc is not None:
             org_doc, rev = profile_doc, ""
         else:
@@ -543,11 +823,16 @@ def resolve_doc(
                 directory, rev = org_profile_dir(product, name, root, lock_path)
             org_doc = read_profile_dir(directory, name)
         label = f"org:{name}@{rev}" if rev else f"org:{name}"
+        org_doc, more = migrate(product, org_doc, f"profile {name}")
+        warnings += more
         validate_profile(product, org_doc, f"profile {name}", org=True)
         check_requires(product, org_doc.get(identity.requires_key), f"profile {name}")
-        stem, base = builtin_profile(product, org_doc["extends"])
+        builtin_ref, builtin_label = org_doc["extends"], f"profile {name} extends"
+        stem, base = builtin_profile(product, builtin_ref)
         profile_info = {"name": org_doc["name"], "source": name, "rev": rev}
         layers.append((label, org_doc))
+    snapshot = snapshot_lines(product, builtin_ref, builtin_label)
+    warnings += ["\n".join(snapshot)] if snapshot else []
     validate_profile(product, base, f"built-in profile {stem}", org=False)
     layers.insert(0, (f"builtin:{stem}", base))
     layers.append(("app", app))
@@ -585,6 +870,11 @@ def resolve_doc(
             " no release flow: no release tool, tags or release branch; turn releases"
             " off"
         )
+    if not quiet:
+        for text in warnings:
+            # A named snapshot's warning is several lines, printed together, once.
+            lines = text.splitlines()
+            warn(product, ("resolve", lines[0]), lines)
     return Resolved(
         cfg=cfg,
         modules=modules,
@@ -593,6 +883,9 @@ def resolve_doc(
         repo_host=host,
         notices=notices,
         product=product,
+        warnings=warnings,
+        builtin=stem,
+        builtin_ref=builtin_ref,
     )
 
 
@@ -621,6 +914,10 @@ def resolve(
         text = pyproject.read(config_path)
     doc = pyproject.parse(text, config_path)
     pyproject.check_opt_in_spelling(product, text, doc)
+    try:
+        where = config_path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        where = str(config_path)
     return resolve_doc(
         product,
         doc,
@@ -628,4 +925,5 @@ def resolve(
         checkout=checkout,
         lock_path=lock_path,
         profile_dir=profile_dir,
+        where=where,
     )

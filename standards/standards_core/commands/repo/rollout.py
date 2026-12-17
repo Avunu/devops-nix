@@ -78,7 +78,7 @@ from standards_core.ci import rolloutpatch
 from standards_core.commands import help_text
 from standards_core.commands.repo import targets
 from standards_core.common import flakelock, github, pyproject, repoconfig
-from standards_core.common.config import ORG_PROFILE_PREFIXES
+from standards_core.common.config import ORG_PROFILE_PREFIXES, per_major_line
 from standards_core.common.report import (
     CLEAN,
     DRIFT,
@@ -652,6 +652,12 @@ def run(args: argparse.Namespace) -> int:
         raise ConfigError(
             f"--tag-sha takes a full commit SHA, with --emit-patch: not {args.tag_sha!r}"
         )
+    if args.profile_to:
+        line = per_major_line(args.profile_to, "--profile-to")
+        if line:
+            print(
+                f"{product.identity.cli} repo rollout: warning: {line}", file=sys.stderr
+            )
     pairs, _fleet = targets.entries(product, args.repo or [], args.all, args.fleet)
     code = CLEAN
     try:

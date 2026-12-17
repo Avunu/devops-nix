@@ -3,7 +3,7 @@ title: Conventions
 description: How frappe-nix and odoo-nix name and do the jobs they both do, where each product stands on each decision, and the repository conventions wordpress-nix also follows.
 order: 1
 tags: [conventions, frappe-nix, odoo-nix, wordpress-nix]
-updated: 2026-12-09
+updated: 2026-12-16
 ---
 
 # Conventions
@@ -25,11 +25,17 @@ Each section gives:
 
 `<P>` stands for the product's environment prefix (`FRAPPE`, `ODOO`), and `<p>` for its lower-case name (`frappe`, `odoo`).
 
-### Renames and the 1.x line
+### Renames and the rolling channel
 
-Both products moved to the names here, even where that was a breaking change. Every rename ships with a migration note in the product's changelog and upgrading page. Every renamed option, flag and environment variable keeps an alias that warns until the product's next major release, a deliberate `Release-As: 2.0.0`, so a consumer on a 1.x release never loses a name it set. Through 1.x, in flake-parts `perSystem` and in odoo-nix's devenv module, the alias went on the product's internal `deprecations` list, folded into `lib.warn`, because `mkRenamedOptionModule` cannot warn there (odoo-nix's devenv module renamed with `lib.doRename` and `warn = false` beside that list); the NixOS modules used `mkRenamedOptionModule`. Since 2.0.0, the NixOS modules refuse a removed option with `mkRemovedOptionModule`, and the devenv modules with a `removed` helper of their own.
+Every Avunu repository follows one rolling release channel, as nixpkgs' unstable channel does:
 
-A change that alters a running deployment without anyone asking for it ships opt-in through 1.x and becomes the default in 2.0.0: unit hardening, non-root containers and odoo-nix's role image name. Both products made those the defaults in their 2.0.0 (odoo-nix#99, frappe-nix#212). Their 2.0.0 also removed every alias. An old option or flag is refused, with a message naming its replacement, and an old environment variable is no longer read. odoo-nix's 2.0.0 changes are odoo-nix#97 and #98, merged through odoo-nix#99, which this page cites.
+-   **One channel.** A repository has one branch its consumers follow, `release`, which its release workflow fast-forwards to every release tag. There are no per-major branches (`release-<N>`), and a profile repository has no `v<N>` branches: `profile = "github:<owner>/<x>-standards-profile/release"`. The standards tools warn about a profile reference that ends in `/v<N>`.
+-   **Cheap majors.** A breaking change is a `feat!` commit, or a `BREAKING CHANGE:` footer, and release-please bumps the major. Nothing else happens on a major: no new branch, no new profile version range, no profile snapshot. A profile's `requires-<product>` is a floor (`">=2.11"`), so a product's major does not strand every profile.
+-   **Renames warn, then refuse.** A renamed option, profile key, flag or environment variable keeps an alias that warns for one deprecation window, about three months from the release that renamed it, whatever the version numbers do in between. After the window, the old name is refused with a message naming its replacement. This is nixpkgs' `mkRenamedOptionModule` followed by `mkRemovedOptionModule`. Every rename ships with a migration note in the product's changelog and upgrading page. For the standards tools' own configuration keys the window is data: `Modules.renamed` and `Modules.removed` ([standards-core DESIGN §16.D](../standards/DESIGN.md)), and the product's conformance check fails once a rename's window is over, until it moves to `removed`.
+-   **Changed defaults are announced, not frozen.** `minimal` and `recommended` (and `deployment`, for a product with [deployment projects](#deployment-projects)) are the only built-in profiles. When a release changes a default, sync prints each changed default and the line that keeps the old value. A named snapshot such as `recommended@1.0` still resolves, to `recommended`, with a warning that lists each default that differs.
+-   **Changes that alter a running deployment** without anyone asking for it ship opt-in first, and become the default after a deprecation window, in a release whose changelog says so.
+
+History: before the rolling channel, an alias warned until the product's next major release, a deliberate `Release-As: 2.0.0`, and a 1.x consumer never lost a name it set. Through 1.x, in flake-parts `perSystem` and in odoo-nix's devenv module, the alias went on the product's internal `deprecations` list, folded into `lib.warn`, because `mkRenamedOptionModule` cannot warn there (odoo-nix's devenv module renamed with `lib.doRename` and `warn = false` beside that list); the NixOS modules used `mkRenamedOptionModule`. Since 2.0.0, the NixOS modules refuse a removed option with `mkRemovedOptionModule`, and the devenv modules with a `removed` helper of their own. Unit hardening, non-root containers and odoo-nix's role image name shipped opt-in through 1.x and became the defaults in each product's 2.0.0 (odoo-nix#99, frappe-nix#212), which also removed every alias: an old option or flag is refused, with a message naming its replacement, and an old environment variable is no longer read. odoo-nix's 2.0.0 changes are odoo-nix#97 and #98, merged through odoo-nix#99, which this page cites.
 
 ## Naming rule
 
@@ -821,11 +827,11 @@ The pieces in the NixOS modules ([library](library.md#production)), adopted in f
 
 ### Commits
 
--   **Convention:** conventional commits, enforced by `committed` in a required `pr-policy` job, with one scope list for both products. A breaking change is a deliberate `Release-As: N.0.0` footer, never `!` or `BREAKING CHANGE`, which the policy refuses; `deprecate` is a commit type of its own.
+-   **Convention:** conventional commits, enforced by `committed` in a required `pr-policy` job, with one scope list for both products. A breaking change is marked with `!` after the type and a `BREAKING CHANGE:` footer that says what changed and what a consumer does about it, and release-please bumps the major ([Renames and the rolling channel](#renames-and-the-rolling-channel)). An engine's own `pr-policy` (`policy --pr --major-free`) no longer refuses either. An app whose version scheme fixes its major (its major follows the framework's) still has `!` refused by that scheme. `deprecate` is a commit type of its own.
 
     The rules live in this repository's `committed.toml`, and each product keeps a copy at its root, where `committed` reads it ([Repository files](#repository-files)). Its scope list is every scope either product has used, and the ones this repository's commits use, so a scope one repository coins is not refused in the other. A product's list has every shared scope and may add scopes of its own, which need no exception; a scope both products use belongs here. The commit types and the other rules are compared whole: a product cannot add a type, because the types decide releases.
 
-    This repository releases with release-please from v1.0.0 ([Releases](releases.md)) and has no `pr-policy` job. Its commits use the same types and scopes, and mark a breaking change with `!` and a `BREAKING CHANGE` footer.
+    This repository releases with release-please from v1.0.0 ([Releases](releases.md)) and has no `pr-policy` job. Its commits use the same types and scopes, and mark a breaking change the same way.
 -   **Adopted:** both enforce it with `committed.toml` and `pr-policy`. The shared list is frappe-nix's 61 scopes, the union of both products' history (frappe-nix#159), with `conventions`, `sources` and `tui` from this repository. Both products carry it: odoo-nix since odoo-nix#114, which took the whole list in place of its 30, and frappe-nix since frappe-nix#206, which added this repository's three (#33).
 -   **Status:** decided.
 -   **Check:** `lib.checks.sharedConfig` compares each product's `committed.toml` with this repository's copy. Each product's `pr-policy` job runs `committed` over its pull requests.
@@ -878,7 +884,7 @@ The app standards tools: what a product's `<cli>` (`frappe-nix`, `odoo-nix`) doe
 
 ### Deployment projects
 
--   **Convention:** a product whose targets include deployment projects (a WordPress site, deployed by the cluster rather than released) ships a `deployment@<minor>` built-in profile beside `recommended@<minor>`, and plain `deployment` means its newest snapshot. A deployment project has no release flow: no release tool (release-please), no tags and no release branch, so the profile keeps `releases` off and resolution refuses a checkout on it that turns `releases` on. Its other modules (commits, dependabot, ci, repo-policy) are as `recommended`'s.
+-   **Convention:** a product whose targets include deployment projects (a WordPress site, deployed by the cluster rather than released) ships a `deployment@<minor>` built-in profile beside `recommended@<minor>`, and plain `deployment`, which a checkout names, means its newest snapshot. A deployment project has no release flow: no release tool (release-please), no tags and no release branch, so the profile keeps `releases` off and resolution refuses a checkout on it that turns `releases` on. Its other modules (commits, dependabot, ci, repo-policy) are as `recommended`'s.
 -   **Adopted:** standards-core (DESIGN §4.4); wordpress-nix's site repositories are to be the first, with their required checks `ci / flake`, `ci / smoke` and `ci / audit`.
 -   **Status:** partial: no product ships a `deployment@*` snapshot yet.
 -   **Check:** each product's conformance check refuses a `deployment@*` that turns `releases` on.

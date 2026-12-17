@@ -34,11 +34,14 @@ class TestBuiltinProfiles(unittest.TestCase):
                 self.assertEqual(names[0], "minimal")
                 self.assertIn("recommended@1.0", names)
                 self.assertEqual(config.builtin_name(product, "recommended"), names[-1])
-        with self.assertRaises(config.ConfigError) as caught:
-            config.builtin_name(STUB, "recommended@9.9")
-        self.assertIn(
-            "built-ins: recommended, minimal, recommended@1.0", str(caught.exception)
+        # A named snapshot, shipped or not, is the family: one rolling channel.
+        self.assertEqual(
+            config.builtin_name(STUB, "recommended@9.9"), "recommended@1.0"
         )
+        self.assertEqual(config.listed_names(STUB), ["minimal", "recommended"])
+        with self.assertRaises(config.ConfigError) as caught:
+            config.builtin_name(STUB, "bogus")
+        self.assertIn("built-ins: minimal, recommended)", str(caught.exception))
 
     def test_validate_against_the_profile_schema(self):
         for product in (STUB, KIT):
@@ -165,11 +168,16 @@ class TestChangedDefaults(unittest.TestCase):
             'profile = "recommended" now resolves to recommended@1.1 (it was'
             " recommended@1.0 at HEAD); changed defaults:",
         )
-        self.assertEqual(
-            lines[-1],
-            'pin profile = "recommended@1.0" in [tool.stub-nix] to keep the old defaults',
+        self.assertIn("  editorconfig.line-length: 88 → 100", lines)
+        # The line that keeps each old value, never a snapshot to pin.
+        keep = lines.index(
+            "to keep an old value, set it in the org profile or [tool.stub-nix]:"
         )
-        # Another engine's callers and a pinned profile say nothing.
+        self.assertIn("  editorconfig.line-length = 88", lines[keep:])
+        self.assertIn('  editorconfig.indent = "space"', lines[keep:])
+        self.assertNotIn("pin", " ".join(lines))
+        # Another engine's callers and a named snapshot say nothing here (a named
+        # snapshot warns at resolution instead).
         self.assertEqual(defaults.head_version(KIT, root), None)
         pinned = SimpleNamespace(cfg={"profile": "recommended@1.0"})
         self.assertEqual(defaults.warn_changed(self.product, root, pinned), [])
@@ -200,6 +208,37 @@ class TestChangedDefaults(unittest.TestCase):
                 )
                 lines = defaults.warn_changed(product, root, plan)
                 self.assertEqual(bool(lines), warns, lines)
+
+    def head_at(self, version):
+        root = Path(self.tmp.name) / "unit"
+        (root / ".github" / "workflows").mkdir(parents=True)
+        git(root, "init", "-q")
+        (root / ".github" / "workflows" / "ci.yml").write_text(
+            "jobs:\n  lint:\n    uses: example/stub-nix/.github/workflows/"
+            f"stub-lint.yml@{'a' * 40} # v{version}\n"
+        )
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "ci")
+        return root
+
+    def test_warning_follows_an_org_profiles_extends(self):
+        root = self.head_at("1.0.3")
+        resolved = SimpleNamespace(
+            builtin_ref="recommended",
+            source=lambda key: {"editorconfig.indent": "org:x"}.get(key, "default"),
+        )
+        plan = SimpleNamespace(cfg={"profile": "github:o/p/release"}, resolved=resolved)
+        lines = defaults.warn_changed(self.product, root, plan)
+        self.assertTrue(
+            lines[0].startswith(
+                'the org profile\'s extends = "recommended" now resolves to'
+                " recommended@1.1"
+            ),
+            lines,
+        )
+        self.assertIn("  editorconfig.line-length: 88 → 100", lines)
+        # A value the org profile sets is its own: not a changed default for it.
+        self.assertNotIn("indent", " ".join(lines))
 
 
 def deployment_snapshot(releases: bool = False) -> str:
@@ -241,12 +280,16 @@ class TestDeploymentProfiles(unittest.TestCase):
         self.assertEqual(config.builtin_name(product, "recommended"), "recommended@1.0")
         self.assertTrue(config.is_builtin("deployment"))
         self.assertTrue(config.is_builtin("deployment@1.0"))
+        self.assertEqual(
+            config.builtin_name(product, "deployment@9.9"), "deployment@1.0"
+        )
+        self.assertEqual(
+            config.listed_names(product), ["minimal", "recommended", "deployment"]
+        )
         with self.assertRaises(config.ConfigError) as caught:
-            config.builtin_name(product, "deployment@9.9")
+            config.builtin_name(product, "bogus")
         self.assertIn(
-            "built-ins: recommended, deployment, minimal, recommended@1.0,"
-            " deployment@1.0",
-            str(caught.exception),
+            "built-ins: minimal, recommended, deployment)", str(caught.exception)
         )
 
     def test_a_product_without_one_is_unchanged(self):
@@ -269,7 +312,11 @@ class TestDeploymentProfiles(unittest.TestCase):
     def test_checkouts_may_name_it(self):
         ref = schema.load(self.product, "core.schema.json")["$defs"]["profile-ref"]
         self.assertIn("|(recommended|deployment)(@", ref["pattern"])
-        self.assertIn("deployment or a snapshot deployment@<minor>", ref["description"])
+        self.assertIn("recommended, deployment;", ref["description"])
+        self.assertIn(
+            "recommended@<minor> or deployment@<minor> resolves to its family",
+            ref["description"],
+        )
 
     def test_resolves_with_releases_off(self):
         for name in ("deployment", "deployment@1.0"):
@@ -295,16 +342,18 @@ class TestDeploymentProfiles(unittest.TestCase):
     def test_org_profiles_may_extend_it(self):
         extends = schema.load(self.product, "profile.schema.json")
         pattern = extends["properties"]["extends"]["pattern"]
-        self.assertIn("deployment", pattern)
-        self.assertIn("deployment@1\\.0", pattern)
+        self.assertEqual(
+            pattern, r"^(minimal|(recommended|deployment)(@[0-9]+\.[0-9]+)?)$"
+        )
 
-    def test_listed_with_the_snapshot_each_name_means(self):
+    def test_listed_as_families(self):
         code, out, err = run_cli(self.product, "profile", "list", cwd=self.tmp.name)
         self.assertEqual(code, 0, err)
         lines = out.splitlines()
         self.assertEqual(len(lines), 3)
-        self.assertTrue(lines[1].startswith("recommended@1.0  (recommended)  "), out)
-        self.assertTrue(lines[2].startswith("deployment@1.0  (deployment)    "), out)
+        self.assertTrue(lines[1].startswith("recommended  "), out)
+        self.assertTrue(lines[2].startswith("deployment   "), out)
+        self.assertNotIn("@", out)
 
     def test_changed_defaults_follow_the_family(self):
         profiles = self.product.data_root / "profiles"
@@ -341,7 +390,7 @@ class TestDeploymentProfiles(unittest.TestCase):
 ORG_PROFILE = """\
 schema = 1
 name = "example-org"
-extends = "recommended@1.0"
+extends = "recommended"
 
 [org]
 publisher = "Example Org"
@@ -376,9 +425,7 @@ class TestProfileCommands(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertTrue(lines[0].startswith("minimal "), out)
         self.assertIn("The stub-nix dev shell only", lines[0])
-        self.assertTrue(
-            lines[1].startswith("recommended@1.0  (recommended)  Lint"), out
-        )
+        self.assertTrue(lines[1].startswith("recommended  Lint"), out)
 
     def test_profile_show(self):
         code, out, err = self.run_cli("profile", "show")
@@ -456,7 +503,7 @@ class TestProfileValidate(unittest.TestCase):
     def test_a_valid_profile(self):
         code, out, err = self.validate()
         self.assertEqual(code, 0, err)
-        self.assertEqual(out, f"{self.file}: valid (extends recommended@1.0)\n")
+        self.assertEqual(out, f"{self.file}: valid (extends recommended)\n")
 
     def test_a_template_that_does_not_render(self):
         (self.dir / "templates" / "SECURITY.md.j2").write_text("{{ nope }}\n")
@@ -487,7 +534,7 @@ class TestProfileValidate(unittest.TestCase):
 
     def test_a_fixture_needing_modules_the_profile_leaves_off_is_skipped(self):
         text = self.file.read_text().replace(
-            'extends = "recommended@1.0"', 'extends = "minimal"'
+            'extends = "recommended"', 'extends = "minimal"'
         )
         text = text.split("[[retire]]")[0]
         self.file.write_text(text)

@@ -110,9 +110,16 @@ def _profile_ref(product: Product, ref: dict) -> None:
         return
     alternatives = "|".join(re.escape(f) for f in families)
     ref["pattern"] = ref["pattern"].replace("|recommended(@", f"|({alternatives})(@", 1)
-    names = ", ".join(f"{f} or a snapshot {f}@<minor>" for f in families)
-    ref["description"] = ref["description"].replace(
-        "recommended or a snapshot recommended@<minor>", names, 1
+    names = ", ".join(families)
+    retired = " or ".join(f"{f}@<minor>" for f in families)
+    ref["description"] = (
+        ref["description"]
+        .replace("recommended;", f"{names};", 1)
+        .replace(
+            "snapshot recommended@<minor> resolves to recommended",
+            f"snapshot {retired} resolves to its family",
+            1,
+        )
     )
 
 
@@ -159,12 +166,14 @@ def _org(product: Product) -> dict:
 def _extends(product: Product) -> dict:
     from standards_core.common import config
 
-    names = ["minimal", *config.families(product), *config.builtin_names(product)]
-    alternatives = "|".join(re.escape(n) for n in dict.fromkeys(names))
+    # A named snapshot of a family, shipped or not, still resolves (to the family, with
+    # a warning: DESIGN §16.D), so the pattern admits any.
+    families = "|".join(re.escape(f) for f in config.families(product))
     return {
         "type": "string",
-        "pattern": f"^({alternatives})$",
-        "description": "Org profiles only, required there: a built-in profile.",
+        "pattern": f"^(minimal|({families})(@[0-9]+\\.[0-9]+)?)$",
+        "description": "Org profiles only, required there: a built-in profile,"
+        f" minimal or {' or '.join(config.families(product))}.",
     }
 
 

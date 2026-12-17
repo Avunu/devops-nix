@@ -187,7 +187,7 @@ Conventions: [Standards](conventions.md#standards).
 Everything in this repository follows these rules.
 
 1.  **No product names in code.** The base never says Frappe or Odoo. Each product passes in its option paths, environment prefix, package names, log prefixes and command names.
-2.  **Uniform names over unchanged names.** Where the products name the same thing differently, both move to the name in the [conventions](conventions.md), with an alias that warns until the product's next major release ([Renames and the 1.x line](conventions.md#renames-and-the-1x-line)).
+2.  **Uniform names over unchanged names.** Where the products name the same thing differently, both move to the name in the [conventions](conventions.md), with an alias that warns for one deprecation window, then is refused ([Renames and the rolling channel](conventions.md#renames-and-the-rolling-channel)).
 3.  **A small lock.** The base's own inputs are nixpkgs and flake-parts, and consumers `follows` both. Heavier dependencies (agenix-shell, pyproject-nix, uv2nix, pnpm2nix) are taken as arguments from the product, never as inputs here.
 4.  **Python versions follow from where the code runs.** See [Python versions](#python-versions).
 5.  **Logic is Python, glue is bash.** Anything that parses data, handles dates, JSON or more than a few flags, keeps an exit-code table or prompts is Python. Bash is kept for thin glue, built with `writeShellApplication` so shellcheck runs on it.
