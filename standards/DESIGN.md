@@ -1601,7 +1601,7 @@ These are frappe's §5.6-5.8 with the substitutions in §2.5. Their exit codes a
 
 `repo rollout` differs from that (§16.B G10, G11): with `--to` it moves a repository on the one branch
 `standards/<engine.flake_input>`, pushed with `--force-with-lease` to the head it saw, and leaves a branch that
-carries another author's commits; `--emit-patch DIR --base SHA [--tag-sha SHA]` is the plan job of a release-driven
+carries another author's commits (a clean merge of the integration branch counts as no one's); `--emit-patch DIR --base SHA [--tag-sha SHA]` is the plan job of a release-driven
 rollout and pushes nothing. A repository it skips (another author's branch) still exits 0.
 
 ### 7.3 Repo policy rendering
@@ -3290,7 +3290,13 @@ branch:
   the rollout's only when both its author and committer are the rollout bot (the engine's
   `engine.rollout_workflow`, read at `--to` from the repository the lock names, its `env.BOT` when it is a `[bot]`
   login; `""` when the product names no workflow) or the email `git var GIT_AUTHOR_IDENT` gives, and its subject
-  starts `chore(deps): <engine>`. Any other commit leaves the branch alone, with a comment on its open pull
+  starts `chore(deps): <engine>`. A clean merge of the integration branch (`clean_integration_merge`) is not
+  foreign either, whoever made it, so the merges an app's update-branches job (`ci update-branches`) adds to an
+  open rollout pull request do not pause the next rollout: exactly two parents, the second an ancestor of
+  `origin/<integration>`, and the commit's tree equal to `git merge-tree --write-tree <parent 1> <parent 2>`'s
+  with exit 0. Author, committer and subject are not read. A merge with a conflict resolved or an edit of its
+  own, a merge of any other branch, an octopus merge, and any merge when git lacks `merge-tree --write-tree`
+  (before 2.38) stay foreign. Any other commit leaves the branch alone, with a comment on its open pull
   request, unless the branch is stale: its latest pull request (`state=all`, newest first) is closed or merged and
   its head is the commit seen, which the rollout replaces;
 - the push is `git push --force-with-lease=refs/heads/<branch>:<seen head>` (an empty lease when there was no
