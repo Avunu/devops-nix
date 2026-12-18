@@ -2,7 +2,8 @@
 # The standards-release-ff step (.github/actions/standards-release-ff/release-ff.sh)
 # against a fake CLI that records its arguments: the tags flow passes
 # `--version-scheme` and `--tag-prefix` when given and nothing when empty, and the
-# step refuses a bad version-scheme or tag-prefix before it runs anything.
+# step refuses a bad version-scheme or tag-prefix before it runs anything, and passes a
+# derived yarn-lock file after the tag flags, refusing one without a tag or a missing file.
 #
 #   standards-release-ff.sh <release-ff.sh>
 set -euo pipefail
@@ -23,12 +24,13 @@ export PATH="$WORK/bin:$PATH"
 SHA=0123456789abcdef0123456789abcdef01234567
 failed=0
 
-# run <version-scheme> <tag-prefix>: the step's exit code; its argv in $WORK/argv.
+# run <version-scheme> <tag-prefix> [yarn-lock]: the step's exit code; its argv in $WORK/argv.
+# The tag is $TG when that is set (empty for none), else v16.1.0.
 run() {
   rm -f "$WORK/argv"
   : > "$WORK/output"
-  env CLI=stub-nix RELEASE_BRANCH=version-16 SHA="$SHA" TAG=v16.1.0 \
-    VERSION_SCHEME="$1" TAG_PREFIX="$2" BUMP=false BASE= WAIT_CHECKS=0 GH_TOKEN=x \
+  env CLI=stub-nix RELEASE_BRANCH=version-16 SHA="$SHA" TAG="${TG-v16.1.0}" \
+    VERSION_SCHEME="$1" TAG_PREFIX="$2" YARN_LOCK="${3:-}" BUMP=false BASE= WAIT_CHECKS=0 GH_TOKEN=x \
     GIT_USER= DRY_RUN=true GITHUB_OUTPUT="$WORK/output" \
     bash "$SCRIPT" > "$WORK/log" 2>&1
 }
@@ -65,6 +67,26 @@ run "" release/v
 check "a prefix alone" \
   "ci fast-forward --release-branch version-16 --sha $SHA --wait-checks 0 --tag v16.1.0 --tag-prefix release/v --dry-run " \
   "$(argv)"
+
+# The derived yarn.lock: its file reaches ci fast-forward after the tag flags.
+echo "__metadata:" > "$WORK/yarn.lock"
+run "" "" "$WORK/yarn.lock"
+check "a yarn-lock file reaches ci fast-forward" \
+  "ci fast-forward --release-branch version-16 --sha $SHA --wait-checks 0 --tag v16.1.0 --yarn-lock $WORK/yarn.lock --dry-run " \
+  "$(argv)"
+
+# Refused before the CLI runs: a yarn-lock needs a tag, and its file must exist.
+code=0
+TG='' run "" "" "$WORK/yarn.lock" || code=$?
+check "a yarn-lock without a tag: exits 1" 1 "$code"
+check "a yarn-lock without a tag: the CLI did not run" absent "$([ -e "$WORK/argv" ] && echo present || echo absent)"
+check "a yarn-lock without a tag: names the input" yes "$(grep -q '::error title=standards-release-ff::yarn-lock needs tag' "$WORK/log" && echo yes || echo no)"
+
+code=0
+run "" "" "$WORK/missing.lock" || code=$?
+check "a missing yarn-lock file: exits 1" 1 "$code"
+check "a missing yarn-lock file: the CLI did not run" absent "$([ -e "$WORK/argv" ] && echo present || echo absent)"
+check "a missing yarn-lock file: names the input" yes "$(grep -q "::error title=standards-release-ff::yarn-lock '$WORK/missing.lock' is not a file" "$WORK/log" && echo yes || echo no)"
 
 # Refused before the CLI runs: no argv, exit 1, and an error that names the input.
 refused() {
