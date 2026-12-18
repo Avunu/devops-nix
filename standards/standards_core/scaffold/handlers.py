@@ -192,7 +192,11 @@ def first_opt_in(
         )
     )
     message = spec.message.format(
-        path=path, name=product.identity.name, hint=spec.hint, diff=diff
+        path=path,
+        name=product.identity.name,
+        noun=product.identity.noun,
+        hint=spec.hint,
+        diff=diff,
     )
     return Item(
         path,
@@ -371,7 +375,8 @@ class WholeHandler(BaseHandler):
             )
         if engine.on_at_head(plan, entry):
             plan.notices.append(
-                f"{path} is the checkout's now that its module is off (it differs from"
+                f"{path} is the {plan.product.identity.noun}'s now that its module is"
+                " off (it differs from"
                 " what sync wrote)"
             )
         return None
@@ -419,7 +424,8 @@ class WholeHandler(BaseHandler):
             current,
             current,
             "file should not exist, and it is not what sync wrote (no managed header,"
-            f" or edited), so sync leaves it: delete {path} if the checkout no longer"
+            f" or edited), so sync leaves it: delete {path} if the"
+            f" {plan.product.identity.noun} no longer"
             " needs it",
             DRIFT,
             phase=entry.phase,
@@ -483,7 +489,8 @@ class SeedHandler(BaseHandler):
         run that turns its module off."""
         if engine.on_at_head(plan, entry) and not entry.command:
             plan.notices.append(
-                f"{path} stays: its module is off now, and the file is the checkout's"
+                f"{path} stays: its module is off now, and the file is the"
+                f" {plan.product.identity.noun}'s"
             )
         return None
 

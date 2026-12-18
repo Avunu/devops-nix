@@ -202,7 +202,8 @@ def locked_pin(product: Product, lock: dict, name: str) -> Pin:
     found = input_node(product, lock, name)
     if found is None:
         raise ConfigError(
-            f"flake.lock has no input {name!r}, neither the checkout's nor {engine}'s"
+            f"flake.lock has no input {name!r}, neither the"
+            f" {product.identity.noun}'s nor {engine}'s"
         )
     locked = found[1].get("locked", {})
     kind = locked.get("type") if isinstance(locked, dict) else None

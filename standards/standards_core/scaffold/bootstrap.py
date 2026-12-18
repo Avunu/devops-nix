@@ -258,7 +258,8 @@ def require_release_branch(runner: Runner, url: str) -> None:
     branch = product.engine.release_branch
     if release_branch_exists(product, runner.root, branch) is False:
         raise EnvError(
-            f"{engine_repo_url(product)} has no {branch} branch yet: the checkout's"
+            f"{engine_repo_url(product)} has no {branch} branch yet: the"
+            f" {product.identity.noun}'s"
             f" flake follows it, and it is created when the next {product.identity.name}"
             " release is tagged. Nothing was written; sync works from that"
             " release on."

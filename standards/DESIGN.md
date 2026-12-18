@@ -247,7 +247,7 @@ def default_committed_argv(root: Path) -> list[str]:
 
 
 FIRST_OPT_IN_MESSAGE = (
-    "{path} is the checkout's own and differs from what {name} writes: sync would replace it"
+    "{path} is the {noun}'s own and differs from what {name} writes: sync would replace it"
     " with the managed file. {hint} then pass --force to replace it. The replacement:\n{diff}"
 )
 
@@ -271,6 +271,7 @@ class Identity:
     config_paths: tuple[str, ...] = ()  # every file the table may live in; () → (config_file,) (§15.CR1)
     config_required: bool = True  # False: a missing config file reads as {} (not opted in; --standards creates it)
     description: str = ""  # argparse description; "" → f"{name} standards tools. See {docs_url}."
+    noun: str = "checkout"  # what messages call one opted-in repository: "checkout", "app" (§16.E)
 
     @property
     def requires_key(self) -> str:  # "requires-kit-nix", the profile-only version range key
@@ -375,7 +376,7 @@ class FirstOptIn:
     path: str  # "flake.nix": an unmanaged file sync would replace
     hint: str  # where the checkout's own content goes instead (printed with the diff)
     legacy: Callable[[str, Checkout], list[str]] = lambda current, checkout: []  # texts replaced silently
-    message: str = FIRST_OPT_IN_MESSAGE  # format fields {path}, {name} (identity.name), {hint}, {diff}
+    message: str = FIRST_OPT_IN_MESSAGE  # format fields {path}, {name} (identity.name), {noun} (identity.noun), {hint}, {diff}
 
 
 @dataclass(frozen=True)
@@ -572,7 +573,7 @@ class Product:
 
 Any violation raises `ValueError` naming the field.
 
-- `identity.name`, `identity.cli` and `identity.table` match `^[a-z][a-z0-9-]*$`.
+- `identity.name`, `identity.cli`, `identity.table` and `identity.noun` match `^[a-z][a-z0-9-]*$`.
 - `env_prefix` matches `^[A-Z][A-Z0-9_]*$`. `report_key` matches `^[a-z][a-z0-9_]*$`.
 - `modules.names` are unique and kebab-case.
 - `modules.needs`, `modules.github_only` and `modules.required` refer only to names in `modules.names`.
@@ -595,7 +596,8 @@ Any violation raises `ValueError` naming the field.
   `--param <key>` or `--set <key>`.
 - `ci.extra_steps` are `CiStep`s with kebab-case names, none of them a core step (`ci.CORE_STEPS`) or listed twice;
   each `after` is `""`, a core step, or an extra step listed before it (§16.A G1).
-- `first_opt_in` paths are unique, and each `message` formats with exactly the fields `path`, `name`, `hint`, `diff`.
+- `first_opt_in` paths are unique, and each `message` formats only the fields `path`, `name`, `noun`, `hint` and
+  `diff`, and `diff` at least.
 
 `build_parser` checks `help` keys against the registered commands and flags (an unknown key is `RuntimeError`),
 because the extra commands are only known there. For the same reason a `ci.extra_steps` entry that does not add
@@ -1403,8 +1405,8 @@ See §5.4. The template helpers are bound to the file being rendered.
 - `HEAD:<path>` is not managed;
 - the current text is not one of `FirstOptIn.legacy(current, checkout)`.
 
-**Message.** `FirstOptIn.message.format(path=…, name=identity.name, hint=…, diff=…)`. The core default
-(`FIRST_OPT_IN_MESSAGE`) is `"<path> is the checkout's own and differs from what <identity.name> writes: sync would
+**Message.** `FirstOptIn.message.format(path=…, name=identity.name, noun=identity.noun, hint=…, diff=…)`. The core
+default (`FIRST_OPT_IN_MESSAGE`) is `"<path> is the <identity.noun>'s own and differs from what <identity.name> writes: sync would
 replace it with the managed file. <hint> then pass --force to replace it. The replacement:\n<diff>"`. frappe passes
 its own template, `"{path} is the app's own and differs from what frappe-init --app writes: … then pass --force to
 replace it. The replacement:\n{diff}"` with its hint text inline, so its message is byte-identical.
@@ -1903,7 +1905,7 @@ Every action:
 |---|---|---|
 | `standards-install` | `cli` (req.), `engine-input` (req.), `install-spec` (req., with `{owner}`, `{repo}`, `{rev}`), `env-prefix` (req.), `python` (`3.12`), `override` (`""`, a checkout path to install instead), `fetch-token` (`""`), `hardened` (`false`), `source`, `project`, `git-sources` (`""`), `build-requirements` (a hashed `flit-core`) | Reads `.nodes[.nodes.root.inputs[<engine-input>]].locked` from `flake.lock` and runs `uv tool install --python <python> "<spec>"`. Exports `<P>_EXPECT_REV=<rev>`, or, with `override`, installs the path, exports `<P>_ALLOW_SKEW=1` and an empty `<P>_EXPECT_REV`. Exports `<P>_FETCH_TOKEN` when given. With `hardened` (a job that can hold a GitHub App's key): the engine must be locked from `source` at a full revision; `<project>` is fetched from `https://github.com/<source>` at it and installed into a venv from its `uv.lock` (`uv export --frozen`, then `uv pip install --require-hashes --no-build`), a git dependency only from a `git-sources` repository at a full revision, the project and those built offline against the hashed `build-requirements`; each revision must be on its repository's protected default branch (compare API, with `github.token`); uv pinned with its sha256, no cache or configuration (`UV_NO_CACHE=1`, `UV_NO_CONFIG=1` exported), uv, git and gh under an empty environment, the venv on the CPython the pinned uv installs (`--no-python-downloads` after); GitHub-hosted Linux X64 only. Outputs `rev`, `version` |
 | `standards-pr-policy` | `cli`, `integration` (req.), `token` (`github.token`), `major-free` (`false`), `base-branch` (`main`) | Runs `<cli> policy --pr` with `EVENT_NAME`, `BASE_REF`, `HEAD_SHA`, `HEAD_REF`, `PR_TITLE`, `REF_NAME`, `PR_AUTHOR`, `INTEGRATION` from the event context |
-| `standards-release-ff` | `cli`, `release-branch` (req.), `sha` (`github.sha`), `tag` (`""`), `bump` (`false`), `base` (`""` → `origin/<release-branch>`), `wait-checks` (`0`), `token` (req.: an App token for a push or a workflow-file move), `git-user` (`""` → the token's bot), `dry-run` (`false`) | With `bump`: `<cli> ci bump --base … --push`, then fast-forward to the new sha. Without it: `<cli> ci fast-forward …`. Outputs `moved`, `bumped` |
+| `standards-release-ff` | `cli`, `release-branch` (req.), `sha` (`github.sha`), `tag` (`""`), `version-scheme` (`""` → the checkout's), `tag-prefix` (`""` → the checkout's), `bump` (`false`), `base` (`""` → `origin/<release-branch>`), `wait-checks` (`0`), `token` (req.: an App token for a push or a workflow-file move), `git-user` (`""` → the token's bot), `dry-run` (`false`) | With `bump`: `<cli> ci bump --base … --push`, then fast-forward to the new sha. Without it: `<cli> ci fast-forward …`, with `--version-scheme` and `--tag-prefix` when given. Outputs `moved`, `bumped` |
 | `standards-deps-automerge` | `cli`, `integration` (req.), `gates` (`""` → the checkout's), `merge-method` (`squash`), `policy` (`decision-table`), `params` (`""`, newline `k=JSON`), `engine-repo` (`""`), `relock` (`""`), `moved` (`""`), `token`, `head-sha` (the event's head) | Runs `dependabot/fetch-metadata` (SHA-pinned v3, with `github.token`, never `token`), then `<cli> ci automerge --pr-url … --head-sha … --ecosystem … --update-type … --dependency-group … --dependency-names … --directory …`; `--head-sha` (passed only when `<cli> ci automerge --help` lists it, so a CLI on an older standards-core still runs) makes `gh pr merge --auto` pass `--match-head-commit`, which GitHub checks when it enables auto-merge; a verdict that labels the PR for review turns off auto-merge an earlier head enabled. Output `result` |
 | `standards-update-branches` | `cli`, `integration` (req.), `dispatch-ci` (`false`), `contexts` (`""`, newline `CHECK=WORKFLOW`), `limit` (`10`), `token` | `<cli> ci update-branches …`. Output `updated` |
 | `standards-fleet-audit` | `cli`, `fleet` (req.), `issue-repo` (`""`), `against` (`pinned`), `audit-token` (req., read-only), `issue-token` (`github.token`) | `<cli> repo audit --all --fleet … --format md --out "$RUNNER_TEMP/scorecard.md" [--issue --issue-repo …]` with `GH_TOKEN=<audit-token>` and `<P>_ISSUE_TOKEN=<issue-token>`. Appends to `$GITHUB_STEP_SUMMARY`; exit is the audit's |
@@ -2791,7 +2793,12 @@ Deviations made while implementing, with the reason for each.
   `standards-update-branches`): a product checkout in a subdirectory (frappe's `app-root`), and the selftest's
   throwaway checkout. `standards-fleet-audit` has `env-prefix` (default: `cli` upper-cased, `-` → `_`), since it
   sets `<P>_ISSUE_TOKEN` and §8.5 lists no prefix input. `standards-release-ff` also outputs `sha` (the commit the
-  branch moved, or is to move, to).
+  branch moved, or is to move, to), and takes `version-scheme` and `tag-prefix` (empty passes nothing), which
+  become `ci fast-forward`'s `--version-scheme` and `--tag-prefix`: a product's own release names `semver` and `v`
+  without the `<cli> ci fast-forward` step inline. The step refuses a `version-scheme` that is not a scheme name
+  (`[a-z][a-z0-9-]*`, the CLI checks it is one the product has) and a `tag-prefix` that is not the start of a tag
+  name (`[A-Za-z0-9][A-Za-z0-9._/-]{0,31}`); `tests/standards-release-ff.sh` (check `standards-release-ff`) runs
+  the step's script against a fake CLI.
 - **`standards-release-ff` with `bump`.** The bump pushes with `token` through a `GIT_CONFIG_COUNT` extra header
   for github.com (replacing what `actions/checkout` persisted), so the checkout needs no stored credentials. The
   checkout must be at `sha`, with the whole history (a shallow one is unshallowed). `git-user` empty is the token's
@@ -2804,7 +2811,9 @@ Deviations made while implementing, with the reason for each.
   `standards-install` can install it. `standards-pr-policy` runs on the pull request with `major-free` (this
   repository has no table: an engine repository's own rules), with `committed` 1.1.11 from PyPI on PATH.
   `standards-release-ff` runs the tags flow as a dry run in a throwaway stub checkout under `$RUNNER_TEMP` (the
-  step reads the checkout's configuration), moving `standards-selftest/throwaway-<run id>` to the newest `v*` tag.
+  step reads the checkout's configuration), moving `standards-selftest/throwaway-<run id>` to the newest `v*` tag, once with
+  the checkout's scheme and prefix and once with `version-scheme: semver` and `tag-prefix: v`; a `version-scheme`
+  with a shell metacharacter is refused.
   `standards-update-branches` runs against an integration branch no pull request targets
   (`standards-selftest/no-pull-requests`), not another repository: nothing to update with a read-only token. The
   recorded fetch-metadata cases are inline in the workflow.
@@ -3424,3 +3433,31 @@ enough, and nothing in the core recommends an upper bound.
 profile, `quiet`, `profile validate`, the window and the conformance rows, named snapshots shipped and retired,
 `profile list`, an old snapshot that only loads, per-major references in resolution, audit and rollout);
 `test_profiles`, `test_config`, `test_compose`, `test_policy` updated.
+
+### 16.E the unit's noun in messages
+
+The core's messages called the unit a product manages a "checkout" ("set it in the checkout's [tool.<table>]");
+frappe-nix's users see "app" in the same messages. `Identity.noun` (default `"checkout"`, §3.1, checked as a slug
+in §3.2) is that word, and every core message that names the unit takes it, so a product whose users say app sets
+`noun = "app"` and keeps its messages byte for byte. A product that leaves it unset prints what it printed before.
+
+Messages that take it: the schema validator's and `config.validate_profile`'s app-only key ("set it in the
+<noun>'s [tool.<table>]"), `config.validate_app`'s profile-only key ("a single <noun> that needs it"), an in-repo
+profile outside the unit, the required module ("every opted-in <noun> has it"), an org profile read without the
+unit's directory, `flakelock.locked_pin`'s unknown input ("neither the <noun>'s nor <engine>'s"), a managed path
+or an `[[extra-files]]` path outside the unit, the shallow-history refusal (`History.noun`, set by
+`engine.history`), `FIRST_OPT_IN_MESSAGE` (the new `{noun}` field; a product's own template may use it), the
+retract notices of `whole`, `seed` and `jsonc-merge` and the `whole` absent-file finding, sync's refusal of a
+nested config file, `profile validate`'s fixture errors, the drift issue body, the missing-release-branch
+refusal, and the flag and subcommand help of `config`, `ci`, `pin-path`, `profile show` and `sync`.
+
+Not changed: the long `--help` descriptions taken from module docstrings (`Product.help` overrides them), schema
+`description`s, the `toml-merge` and `json-merge` retract warnings, which already say "app's" and stay so for
+the products on the core, and `ci verify-rollout-patch`'s "the checkout is at <sha>", which names the clone's
+work tree, not the unit.
+
+**Tests.** `standards/tests/test_noun.py` raises the configuration, schema, pin, path and shallow-history
+messages, the first opt-in refusal and the `seed` notice for the stub and for a copy with `noun = "app"`, checks
+that no flag help of the latter names a checkout and that the stub's help is as before; the existing suites keep
+asserting the default wording of the rest (`test_sync`, `test_jsonc`, `test_kit`, `test_profiles`,
+`test_bootstrap`). `test_product` formats `FIRST_OPT_IN_MESSAGE` with `noun`.

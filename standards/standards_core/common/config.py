@@ -488,13 +488,14 @@ def warn(product: Product, key: tuple[str, str], lines: list[str]) -> None:
 
 def validate_profile(product: Product, doc: dict, label: str, *, org: bool) -> None:
     """A profile document against the profile schema, with the key rules of §4.4."""
-    table = product.identity.table
+    identity = product.identity
     only = app_only(product)
     errors = []
     for key in doc:
         if key in only:
             errors.append(
-                f"{label}.{key}: an app-only key; set it in the checkout's [tool.{table}]"
+                f"{label}.{key}: an app-only key; set it in the {identity.noun}'s"
+                f" [tool.{identity.table}]"
             )
     if org and "extends" not in doc:
         errors.append(f"{label}: extends is required in an org profile")
@@ -512,7 +513,8 @@ def validate_app(product: Product, table: dict) -> None:
     where = f"[tool.{product.identity.table}]"
     only = profile_only(product)
     errors = [
-        f"{where}.{key}: a profile-only key; a single checkout that needs it uses an"
+        f"{where}.{key}: a profile-only key; a single {product.identity.noun} that"
+        " needs it uses an"
         ' in-repo profile (profile = "./<dir>")'
         for key in table
         if key in only
@@ -554,7 +556,8 @@ def org_profile_dir(
         rel = PurePosixPath(profile)
         if ".." in rel.parts or rel.is_absolute():
             raise ConfigError(
-                f"profile {profile!r}: an in-repo profile must stay inside the checkout"
+                f"profile {profile!r}: an in-repo profile must stay inside the"
+                f" {product.identity.noun}"
             )
         # Part of the pull request --check runs on: a committed link (``.lnk ->
         # ../elsewhere``) would read a profile, and print templates, from outside it.
@@ -660,7 +663,8 @@ def _modules(
     required = mods.required
     if not _switch(cfg, required):
         raise ConfigError(
-            f"module {required} is required: every opted-in checkout has it"
+            f"module {required} is required: every opted-in {product.identity.noun}"
+            " has it"
             " (enable = false is invalid)"
         )
     on = {m: _switch(cfg, m) for m in mods.names}
@@ -817,7 +821,8 @@ def resolve_doc(
                 directory, rev = profile_dir, ""
             elif root is None:
                 raise ConfigError(
-                    f"profile {name!r} needs the checkout's directory to be read"
+                    f"profile {name!r} needs the {product.identity.noun}'s directory"
+                    " to be read"
                 )
             else:
                 directory, rev = org_profile_dir(product, name, root, lock_path)

@@ -169,10 +169,11 @@ class History(list):
 
     truncated = False
     unknown = ""
+    noun = "checkout"  # identity.noun, which MESSAGE formats
 
     MESSAGE = (
         "retracting what a module that is off now left behind needs the history of the"
-        " config file since the checkout opted in, and this clone is shallow: fetch it"
+        " config file since the {noun} opted in, and this clone is shallow: fetch it"
         " with `git fetch --unshallow` (actions/checkout: fetch-depth: 0)"
     )
 
@@ -187,7 +188,9 @@ def ever(history: Any, on: Any) -> bool:
     if any(on(h) for h in history or []):
         return True
     if getattr(history, "truncated", False):
-        raise EnvError(History.MESSAGE)
+        raise EnvError(
+            History.MESSAGE.format(noun=getattr(history, "noun", "checkout"))
+        )
     if getattr(history, "unknown", ""):
         raise EnvError(history.unknown)
     return False

@@ -33,7 +33,7 @@ DATA_PATH = (
 )
 
 PIN_PATH = (
-    "Print a directory holding the tree flake.lock pins for <input>: the checkout's own"
+    "Print a directory holding the tree flake.lock pins for <input>: the <noun>'s own"
     " input (standards-profile, …) or one the engine pins. It is the Nix store path when"
     " present, else <pins dir>/<name>-<rev>/, fetched (github, gitlab and git inputs) and"
     " verified against the lock's narHash (exit 3 on a mismatch). <PREFIX>_FETCH_TOKEN"
@@ -66,9 +66,9 @@ def register_pin_path(subparsers: argparse._SubParsersAction, product: Product) 
         description=help_text(
             product,
             "pin-path",
-            PIN_PATH.replace("<PREFIX>", prefix).replace(
-                "<pins dir>", product.pins.dir
-            ),
+            PIN_PATH.replace("<PREFIX>", prefix)
+            .replace("<pins dir>", product.pins.dir)
+            .replace("<noun>", product.identity.noun),
         ),
     )
     p.add_argument(

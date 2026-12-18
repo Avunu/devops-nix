@@ -657,7 +657,8 @@ def _metadata_args(s: _Step) -> None:
     s.add("--directory", "fetch-metadata directory", default="/")
     s.add(
         "--engine-repo",
-        "the <owner>/<repo> the checkout locks the engine from ($engine)",
+        f"the <owner>/<repo> the {s.product.identity.noun} locks the engine from"
+        " ($engine)",
         default="",
     )
     s.add(
@@ -681,7 +682,7 @@ def _merge_args(s: _Step) -> None:
     s.add("--integration", "the integration branch", required=True)
     s.add(
         "--gates",
-        "the enabled gates, comma-separated (default: the checkout's)",
+        f"the enabled gates, comma-separated (default: the {s.product.identity.noun}'s)",
         default=None,
     )
     s.add(
@@ -730,6 +731,7 @@ def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
     sub = p.add_subparsers(dest="step", metavar="<step>", required=True)
     contexts = ", ".join(f"'{c}={w}'" for c, w in product.ci.contexts) or "none"
     engine = product.engine.flake_input
+    noun = product.identity.noun
 
     def step(name: str, text: str, func: Any) -> _Step:
         q = sub.add_parser(
@@ -881,15 +883,15 @@ def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
     )
     s.add(
         "--version-scheme",
-        "the version scheme whose tag rule applies (default: the checkout's)",
+        f"the version scheme whose tag rule applies (default: the {noun}'s)",
         choices=("semver", *product.version_schemes),
         default=None,
     )
-    s.add("--tag-prefix", "releases.tag-prefix (default: the checkout's)", default=None)
+    s.add("--tag-prefix", f"releases.tag-prefix (default: the {noun}'s)", default=None)
     s.add(
         "--integration",
         "the branch whose required checks guard a tagless move (default: the"
-        " checkout's)",
+        f" {noun}'s)",
         default="",
     )
     s.add(
@@ -920,7 +922,7 @@ def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
     )
     s.add(
         "--integration",
-        "the branch --push pushes to (default: the checkout's)",
+        f"the branch --push pushes to (default: the {noun}'s)",
         default="",
     )
     s.add(

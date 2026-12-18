@@ -146,7 +146,10 @@ def run(
         )
         body = "\n".join(
             [
-                f"This checkout's workflows pin {engine} v{pinned}; v{want} is released.",
+                (
+                    f"This {product.identity.noun}'s workflows pin {engine}"
+                    f" v{pinned}; v{want} is released."
+                ),
                 "",
                 (
                     "Roll it out (it rewrites the caller workflows, so it needs a"

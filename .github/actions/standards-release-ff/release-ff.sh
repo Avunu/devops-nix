@@ -3,8 +3,8 @@
 # fast-forward` to the commit it leaves; without it, the fast-forward alone. Writes
 # `moved`, `bumped` and `sha` to $GITHUB_OUTPUT.
 #
-# Environment: CLI, RELEASE_BRANCH, SHA, TAG, BUMP, BASE, WAIT_CHECKS, GH_TOKEN,
-# GIT_USER, DRY_RUN, and the runner's GITHUB_OUTPUT.
+# Environment: CLI, RELEASE_BRANCH, SHA, TAG, VERSION_SCHEME, TAG_PREFIX, BUMP, BASE,
+# WAIT_CHECKS, GH_TOKEN, GIT_USER, DRY_RUN, and the runner's GITHUB_OUTPUT.
 set -euo pipefail
 
 fail() {
@@ -24,6 +24,8 @@ bool() {
 git check-ref-format --branch "$RELEASE_BRANCH" >/dev/null 2>&1 || fail "release-branch '$RELEASE_BRANCH' is not a branch name"
 [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || fail "sha must be a 40-hex commit, not '$SHA'"
 [[ "$WAIT_CHECKS" =~ ^[0-9]+([.][0-9]+)?$ ]] || fail "wait-checks must be a number of seconds, not '$WAIT_CHECKS'"
+[ -z "$VERSION_SCHEME" ] || [[ "$VERSION_SCHEME" =~ ^[a-z][a-z0-9-]*$ ]] || fail "version-scheme must be a scheme name, not '$VERSION_SCHEME'"
+[ -z "$TAG_PREFIX" ] || [[ "$TAG_PREFIX" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,31}$ ]] || fail "tag-prefix must be a tag name's start (letters, digits, '.', '_', '/', '-'), not '$TAG_PREFIX'"
 bool bump "$BUMP"
 bool dry-run "$DRY_RUN"
 
@@ -103,6 +105,8 @@ fi
 
 args=(fast-forward --release-branch "$RELEASE_BRANCH" --sha "$sha" --wait-checks "$WAIT_CHECKS")
 [ -z "$TAG" ] || args+=(--tag "$TAG")
+[ -z "$VERSION_SCHEME" ] || args+=(--version-scheme "$VERSION_SCHEME")
+[ -z "$TAG_PREFIX" ] || args+=(--tag-prefix "$TAG_PREFIX")
 [ "$DRY_RUN" = false ] || args+=(--dry-run)
 out_moved="false"
 rc=0
