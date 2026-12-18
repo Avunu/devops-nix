@@ -111,7 +111,8 @@ def pyproject_help(product: Product) -> str:
     )
     return (
         f"the config file holding [tool.{identity.table}] ({' or '.join(paths)} below"
-        " the checkout's root) to read (default: the checkout's, its root the nearest"
+        f" the {identity.noun}'s root) to read (default: the {identity.noun}'s, its root"
+        " the nearest"
         f" directory at or above the current one {rule}, within the git work tree)"
     )
 
@@ -129,7 +130,8 @@ def add_source_arguments(
         help=help_text(
             product,
             f"{command} --lock",
-            "the flake.lock an org profile is pinned in (default: the checkout root's,"
+            "the flake.lock an org profile is pinned in (default: the"
+            f" {product.identity.noun} root's,"
             " beside its flake.nix)",
         ),
     )

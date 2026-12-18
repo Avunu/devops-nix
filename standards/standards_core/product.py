@@ -53,7 +53,7 @@ def default_committed_argv(root: Path) -> list[str]:
 
 
 FIRST_OPT_IN_MESSAGE = (
-    "{path} is the checkout's own and differs from what {name} writes: sync would replace it"
+    "{path} is the {noun}'s own and differs from what {name} writes: sync would replace it"
     " with the managed file. {hint} then pass --force to replace it. The replacement:\n{diff}"
 )
 
@@ -96,7 +96,7 @@ _REPORT_KEY = re.compile(r"[a-z][a-z0-9_]*")
 _ALIAS_TARGET = re.compile(
     r"--(?!(?:param|set) )[a-z0-9][a-z0-9-]*(?: \S+)?|--(?:param|set) [a-z0-9][a-z0-9._-]*"
 )
-_OPT_IN_FIELDS = frozenset({"path", "name", "hint", "diff"})
+_OPT_IN_FIELDS = frozenset({"path", "name", "noun", "hint", "diff"})
 
 
 def _extra_step_problems(steps: Sequence[Any]) -> list[str]:
@@ -212,6 +212,9 @@ class Identity:
     config_required: bool = True
     # argparse description; "" → f"{name} standards tools. See {docs_url}."
     description: str = ""
+    # what messages call one opted-in repository: "set it in the checkout's
+    # [tool.<table>]"; "app" for a product whose users say app (DESIGN §16.E)
+    noun: str = "checkout"
 
     @property
     def requires_key(self) -> str:
@@ -375,7 +378,8 @@ class FirstOptIn:
     hint: str  # where the checkout's own content goes instead (printed with the diff)
     # texts replaced silently
     legacy: Callable[[str, Checkout], list[str]] = lambda current, checkout: []
-    # format fields: {diff}, and any of {path}, {name} (identity.name), {hint}
+    # format fields: {diff}, and any of {path}, {name} (identity.name),
+    # {noun} (identity.noun), {hint}
     message: str = FIRST_OPT_IN_MESSAGE
 
 
@@ -671,7 +675,7 @@ class Product:
         """Every §3.2 rule this product breaks, each naming the field."""
         out: list[str] = []
         ident = self.identity
-        for name in ("name", "cli", "table"):
+        for name in ("name", "cli", "table", "noun"):
             value = getattr(ident, name)
             if not _SLUG.fullmatch(value):
                 out.append(f"identity.{name} {value!r} is not ^[a-z][a-z0-9-]*$")
@@ -847,7 +851,7 @@ class Product:
             if fields is None or not fields <= _OPT_IN_FIELDS or "diff" not in fields:
                 out.append(
                     f"first_opt_in {item.path!r}: message must format only"
-                    " {path}, {name}, {hint} and {diff}, and {diff} at least"
+                    " {path}, {name}, {noun}, {hint} and {diff}, and {diff} at least"
                 )
         return out
 

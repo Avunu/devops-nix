@@ -232,7 +232,7 @@ def refuse_claimed(product: Product, root: Path) -> None:
         return
     rel = pyproject.config_rel(product, owner)
     raise ConfigError(
-        f"{rel} belongs to the checkout at {owner}: run"
+        f"{rel} belongs to the {product.identity.noun} at {owner}: run"
         f" {product.identity.sync_command} there"
     )
 
@@ -614,7 +614,7 @@ def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
     p = subparsers.add_parser(
         "sync",
         help=f"render, write or check the {identity.name} managed files of the"
-        " checkout in the current directory",
+        f" {identity.noun} in the current directory",
         description=help_text(product, "sync", __doc__ or ""),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

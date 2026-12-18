@@ -170,7 +170,8 @@ def inside(product: Product, root: Path, path: str, *, link_ok: bool = False) ->
     parts = PurePosixPath(path).parts
     if not parts or PurePosixPath(path).is_absolute() or ".." in parts:
         raise ConfigError(
-            f"{path!r} is not a path inside the checkout: a managed path must be"
+            f"{path!r} is not a path inside the {product.identity.noun}: a managed path"
+            " must be"
             " relative, without .."
         )
     if _CONTROL.search(path):
@@ -545,6 +546,7 @@ def history(
     ``truncated``, and a state whose locked profile can't be fetched makes the history
     ``unknown``: a question it can't answer fails (``context.ever``, exit 3)."""
     out = context.History()
+    out.noun = product.identity.noun
     config_paths = history_paths(product, root)
     try:
         edits = repo.git(
@@ -752,7 +754,9 @@ def entries_for(
                 f"[[extra-files]] {e.path} is a path {product.identity.name} manages"
             )
         if PurePosixPath(e.path).is_absolute() or ".." in PurePosixPath(e.path).parts:
-            raise ConfigError(f"[[extra-files]] {e.path} must stay inside the checkout")
+            raise ConfigError(
+                f"[[extra-files]] {e.path} must stay inside the {product.identity.noun}"
+            )
         if (part := unmanaged_dir(product, e.path)) is not None:
             raise ConfigError(
                 f"[[extra-files]] {e.path} is inside {part}/, which sync never writes"

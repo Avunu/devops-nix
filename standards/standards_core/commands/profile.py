@@ -185,7 +185,7 @@ def validate(args: argparse.Namespace) -> int:
             try:
                 plan = engine.build(product, root, options=options)
             except ConfigError as e:
-                raise ConfigError(f"the {name} checkout: {e}") from e
+                raise ConfigError(f"the {name} {product.identity.noun}: {e}") from e
             plain = plain or plan
             directory = profile / "templates"
             files = rendering.template_files(directory) if directory.is_dir() else []
@@ -195,7 +195,8 @@ def validate(args: argparse.Namespace) -> int:
                     rendering.render(product, rel, plan.ctx, None, directory=directory)
                 except (jinja2.TemplateError, ConfigError) as e:
                     raise ConfigError(
-                        f"templates/{rel} does not render for the {name} checkout: {e}"
+                        f"templates/{rel} does not render for the {name}"
+                        f" {product.identity.noun}: {e}"
                     ) from e
     print(f"{path}: valid (extends {doc['extends']})")
     return CLEAN
@@ -225,7 +226,9 @@ def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
     s = sub.add_parser(
         "show",
         help=help_text(
-            product, "profile show", "the checkout's resolved configuration and modules"
+            product,
+            "profile show",
+            f"the {product.identity.noun}'s resolved configuration and modules",
         ),
     )
     s.add_argument(
