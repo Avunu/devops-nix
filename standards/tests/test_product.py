@@ -170,7 +170,9 @@ class TestDefaults(unittest.TestCase):
         self.assertEqual(api.header_kind(md, "md"), HeaderKind("<!--", "-->"))
 
     def test_first_opt_in_message_formats(self):
-        text = api.FIRST_OPT_IN_MESSAGE.format(path="p", name="n", hint="h", diff="d")
+        text = api.FIRST_OPT_IN_MESSAGE.format(
+            path="p", name="n", noun="checkout", hint="h", diff="d"
+        )
         self.assertTrue(text.startswith("p is the checkout's own"))
         self.assertTrue(text.endswith("The replacement:\nd"))
 

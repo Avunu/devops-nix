@@ -247,7 +247,7 @@ def default_committed_argv(root: Path) -> list[str]:
 
 
 FIRST_OPT_IN_MESSAGE = (
-    "{path} is the checkout's own and differs from what {name} writes: sync would replace it"
+    "{path} is the {noun}'s own and differs from what {name} writes: sync would replace it"
     " with the managed file. {hint} then pass --force to replace it. The replacement:\n{diff}"
 )
 
@@ -271,6 +271,7 @@ class Identity:
     config_paths: tuple[str, ...] = ()  # every file the table may live in; () → (config_file,) (§15.CR1)
     config_required: bool = True  # False: a missing config file reads as {} (not opted in; --standards creates it)
     description: str = ""  # argparse description; "" → f"{name} standards tools. See {docs_url}."
+    noun: str = "checkout"  # what messages call one opted-in repository: "checkout", "app" (§16.E)
 
     @property
     def requires_key(self) -> str:  # "requires-kit-nix", the profile-only version range key
@@ -375,7 +376,7 @@ class FirstOptIn:
     path: str  # "flake.nix": an unmanaged file sync would replace
     hint: str  # where the checkout's own content goes instead (printed with the diff)
     legacy: Callable[[str, Checkout], list[str]] = lambda current, checkout: []  # texts replaced silently
-    message: str = FIRST_OPT_IN_MESSAGE  # format fields {path}, {name} (identity.name), {hint}, {diff}
+    message: str = FIRST_OPT_IN_MESSAGE  # format fields {path}, {name} (identity.name), {noun} (identity.noun), {hint}, {diff}
 
 
 @dataclass(frozen=True)
@@ -572,7 +573,7 @@ class Product:
 
 Any violation raises `ValueError` naming the field.
 
-- `identity.name`, `identity.cli` and `identity.table` match `^[a-z][a-z0-9-]*$`.
+- `identity.name`, `identity.cli`, `identity.table` and `identity.noun` match `^[a-z][a-z0-9-]*$`.
 - `env_prefix` matches `^[A-Z][A-Z0-9_]*$`. `report_key` matches `^[a-z][a-z0-9_]*$`.
 - `modules.names` are unique and kebab-case.
 - `modules.needs`, `modules.github_only` and `modules.required` refer only to names in `modules.names`.
@@ -595,7 +596,8 @@ Any violation raises `ValueError` naming the field.
   `--param <key>` or `--set <key>`.
 - `ci.extra_steps` are `CiStep`s with kebab-case names, none of them a core step (`ci.CORE_STEPS`) or listed twice;
   each `after` is `""`, a core step, or an extra step listed before it (§16.A G1).
-- `first_opt_in` paths are unique, and each `message` formats with exactly the fields `path`, `name`, `hint`, `diff`.
+- `first_opt_in` paths are unique, and each `message` formats only the fields `path`, `name`, `noun`, `hint` and
+  `diff`, and `diff` at least.
 
 `build_parser` checks `help` keys against the registered commands and flags (an unknown key is `RuntimeError`),
 because the extra commands are only known there. For the same reason a `ci.extra_steps` entry that does not add
@@ -1403,8 +1405,8 @@ See §5.4. The template helpers are bound to the file being rendered.
 - `HEAD:<path>` is not managed;
 - the current text is not one of `FirstOptIn.legacy(current, checkout)`.
 
-**Message.** `FirstOptIn.message.format(path=…, name=identity.name, hint=…, diff=…)`. The core default
-(`FIRST_OPT_IN_MESSAGE`) is `"<path> is the checkout's own and differs from what <identity.name> writes: sync would
+**Message.** `FirstOptIn.message.format(path=…, name=identity.name, noun=identity.noun, hint=…, diff=…)`. The core
+default (`FIRST_OPT_IN_MESSAGE`) is `"<path> is the <identity.noun>'s own and differs from what <identity.name> writes: sync would
 replace it with the managed file. <hint> then pass --force to replace it. The replacement:\n<diff>"`. frappe passes
 its own template, `"{path} is the app's own and differs from what frappe-init --app writes: … then pass --force to
 replace it. The replacement:\n{diff}"` with its hint text inline, so its message is byte-identical.
@@ -3421,3 +3423,31 @@ enough, and nothing in the core recommends an upper bound.
 profile, `quiet`, `profile validate`, the window and the conformance rows, named snapshots shipped and retired,
 `profile list`, an old snapshot that only loads, per-major references in resolution, audit and rollout);
 `test_profiles`, `test_config`, `test_compose`, `test_policy` updated.
+
+### 16.E the unit's noun in messages
+
+The core's messages called the unit a product manages a "checkout" ("set it in the checkout's [tool.<table>]");
+frappe-nix's users see "app" in the same messages. `Identity.noun` (default `"checkout"`, §3.1, checked as a slug
+in §3.2) is that word, and every core message that names the unit takes it, so a product whose users say app sets
+`noun = "app"` and keeps its messages byte for byte. A product that leaves it unset prints what it printed before.
+
+Messages that take it: the schema validator's and `config.validate_profile`'s app-only key ("set it in the
+<noun>'s [tool.<table>]"), `config.validate_app`'s profile-only key ("a single <noun> that needs it"), an in-repo
+profile outside the unit, the required module ("every opted-in <noun> has it"), an org profile read without the
+unit's directory, `flakelock.locked_pin`'s unknown input ("neither the <noun>'s nor <engine>'s"), a managed path
+or an `[[extra-files]]` path outside the unit, the shallow-history refusal (`History.noun`, set by
+`engine.history`), `FIRST_OPT_IN_MESSAGE` (the new `{noun}` field; a product's own template may use it), the
+retract notices of `whole`, `seed` and `jsonc-merge` and the `whole` absent-file finding, sync's refusal of a
+nested config file, `profile validate`'s fixture errors, the drift issue body, the missing-release-branch
+refusal, and the flag and subcommand help of `config`, `ci`, `pin-path`, `profile show` and `sync`.
+
+Not changed: the long `--help` descriptions taken from module docstrings (`Product.help` overrides them), schema
+`description`s, the `toml-merge` and `json-merge` retract warnings, which already say "app's" and stay so for
+the products on the core, and `ci verify-rollout-patch`'s "the checkout is at <sha>", which names the clone's
+work tree, not the unit.
+
+**Tests.** `standards/tests/test_noun.py` raises the configuration, schema, pin, path and shallow-history
+messages, the first opt-in refusal and the `seed` notice for the stub and for a copy with `noun = "app"`, checks
+that no flag help of the latter names a checkout and that the stub's help is as before; the existing suites keep
+asserting the default wording of the rest (`test_sync`, `test_jsonc`, `test_kit`, `test_profiles`,
+`test_bootstrap`). `test_product` formats `FIRST_OPT_IN_MESSAGE` with `noun`.

@@ -214,10 +214,10 @@ class Validator:
             if key in props:
                 child, child_base = deref(self.product, props[key], base)
                 if child.get("x-app-only") and not self.app_only_allowed:
-                    table = self.product.identity.table
+                    identity = self.product.identity
                     out.append(
-                        f"{self._at(sub)}: an app-only key; set it in the checkout's"
-                        f" [tool.{table}]"
+                        f"{self._at(sub)}: an app-only key; set it in the"
+                        f" {identity.noun}'s [tool.{identity.table}]"
                     )
                     continue
                 out += self.errors(item, child, sub, child_base)
