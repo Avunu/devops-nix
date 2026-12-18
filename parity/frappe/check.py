@@ -10,9 +10,15 @@ Usage, from the repository root (frappe-nix-tools needs Python 3.12 or later)::
 The frappe-nix checkout is read only: its tools are imported from
 ``py/frappe_nix_tools``, and no byte code is written there.
 
-It builds the core's stub product with frappe-nix's identity and markers (the
-``Product`` frappe-nix will build when it moves onto the core) and compares, for what
-the core ships so far (DESIGN §12: stages 3, 4 and 8):
+It imports frappe-nix's own product (``frappe_nix_tools.product.PRODUCT``, from its
+stage F1 on). The config, profile and pin-path comparisons below run the core with it.
+The others need parts frappe-nix has not moved yet (discovery and template hooks,
+handlers, its manifest: stage F3; gates and labels: F4), so they run a stand-in: the
+core's stub product with the real product's identity, markers and rollout workflow,
+and the first-opt-in texts, gates and labels below. Against a frappe-nix without a
+product (before F1), the stand-in takes those values from frappe-nix's own constants
+and stands in for the config, profile and pin-path comparisons too. It compares, for
+what the core ships so far (DESIGN §12: stages 3, 4 and 8):
 
 - **header lines**: ``render.header`` for every header kind, with and without a local
   region, with and without a note, byte for byte;
@@ -55,6 +61,15 @@ the core ships so far (DESIGN §12: stages 3, 4 and 8):
   under both policies and with and without the engine repository; ``nix_verdict`` with
   ``locks``; and ``automerge.apply``/``hold`` on both sides against one fake GitHub:
   the ``gh`` calls (comment texts included), what they print, and the errors.
+
+- **config, profile and pin-path** (frappe-nix stage F2): on frappe apps under each
+  profile shape (built-ins, ``main+tags``, off GitHub, an in-repo org profile, a named
+  snapshot, and the errors: an unknown key or built-in, an app-only key in a profile,
+  ``listing.publish`` off GitHub), ``config <key>``, ``config`` with no key and every
+  ``profile show`` format, ``profile list``, and ``pin-path`` over a flake.lock that
+  pins a local tarball (``FRAPPE_NIX_PIN_URL``): fetched, reused, ``--writable``, from
+  a subdirectory, and its errors. Exit code, stdout and stderr byte for byte, the core's
+  command with the product against frappe-nix-tools' on the same app.
 
 - **rollout bot** (DESIGN §16.B G10): ``repo rollout``'s ``rollout_bot`` with the
   product's ``engine.rollout_workflow`` set to frappe's ``ROLLOUT_WORKFLOW``, against
@@ -130,17 +145,24 @@ FRAPPE_LABELS = {
 }
 
 
-def frappe_product():
-    """The stub product with frappe-nix's string values."""
-    from types import MappingProxyType
+def real_product():
+    """frappe-nix's own ``Product`` (``frappe_nix_tools.product.PRODUCT``, from stage
+    F1), or ``None`` for a frappe-nix that has none yet."""
+    try:
+        from frappe_nix_tools.product import PRODUCT
+    except ImportError:
+        return None
+    return PRODUCT
 
+
+def _retyped():
+    """Before frappe-nix had a product: its identity, markers and rollout workflow,
+    retyped here from the constants its engine uses."""
     import frappe_nix_tools
     from frappe_nix_tools import cli as frappe_cli
     from frappe_nix_tools.commands.repo import rollout as frappe_rollout
     from frappe_nix_tools.common import pyproject as frappe_pyproject
-    from frappe_nix_tools.common import repo_policy as frappe_repo_policy
-    from standards_core.product import FirstOptIn, Identity, Markers
-    from stub_nix_tools.product import PRODUCT as STUB
+    from standards_core.product import Identity, Markers
 
     docs_url = frappe_cli.DOCS
     identity = Identity(
@@ -166,6 +188,25 @@ def frappe_product():
         html_begin="<!-- frappe-nix:begin {name} -->",
         html_end="<!-- frappe-nix:end {name} -->",
     )
+    return identity, markers, frappe_rollout.ROLLOUT_WORKFLOW
+
+
+def frappe_product(real=None):
+    """The stand-in for what frappe-nix has not moved onto the core yet: the stub
+    product (its hooks, manifest and templates) with frappe-nix's identity, markers and
+    rollout workflow, taken from ``real`` (the real PRODUCT) when there is one, and its
+    first-opt-in texts, gates and labels (stages F3 and F4)."""
+    from types import MappingProxyType
+
+    from frappe_nix_tools.common import repo_policy as frappe_repo_policy
+    from standards_core.product import FirstOptIn
+    from stub_nix_tools.product import PRODUCT as STUB
+
+    if real is not None:
+        identity, markers = real.identity, real.markers
+        rollout_workflow = real.engine.rollout_workflow
+    else:
+        identity, markers, rollout_workflow = _retyped()
     first_opt_in = tuple(
         FirstOptIn(path=path, hint=FRAPPE_OPT_IN_HINT, message=FRAPPE_OPT_IN_MESSAGE)
         for path in ("flake.nix", ".envrc")
@@ -175,9 +216,7 @@ def frappe_product():
         gates=tuple(frappe_repo_policy.GATE_ORDER),
         labels=MappingProxyType(FRAPPE_LABELS),
     )
-    engine = dataclasses.replace(
-        STUB.engine, rollout_workflow=frappe_rollout.ROLLOUT_WORKFLOW
-    )
+    engine = dataclasses.replace(STUB.engine, rollout_workflow=rollout_workflow)
     return dataclasses.replace(
         STUB,
         identity=identity,
@@ -334,6 +373,7 @@ def _fixture(
     _git(root, "init", "-q", "-b", "develop")
     (root / "pyproject.toml").write_text(text)
     for rel, body in (files or {}).items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(body)
     if frappe:
         (root / "demo_app").mkdir()
@@ -405,6 +445,205 @@ def commands(results: Results, product, work: Path) -> None:
             [k for k in doc_c["config"] if k in shared],
             [k for k in doc_f["config"] if k in shared],
         )
+
+
+# --- config, profile and pin-path (frappe-nix stage F2) ---------------------------------
+
+# An org profile in the app's own tree (``profile = "./.standards-profile"``).
+ORG_PROFILE = """schema = 1
+name = "example"
+description = "An example org profile."
+extends = "{extends}"
+{extra}
+[org]
+publisher = "Example"
+github-owner = "example"
+"""
+
+# name: (the [tool.frappe-nix] profile, extra table lines, org profile extends and lines)
+CONFIG_APPS = {
+    "minimal": ("minimal", "", None),
+    "recommended": ("recommended", "", None),
+    "main+tags": ("recommended", 'releases.branching = "main+tags"\n', None),
+    "gitlab": ("recommended", 'repo = "gitlab.com/example/demo_app"\n', None),
+    "gitlab, listing.publish": (
+        "recommended",
+        'repo = "gitlab.com/example/demo_app"\nlisting.publish = true\n',
+        None,
+    ),
+    "org profile": ("./.standards-profile", "", ("recommended", "")),
+    "org profile extends recommended@1.0": (
+        "./.standards-profile",
+        "",
+        ("recommended@1.0", ""),
+    ),
+    "org profile sets an app-only key": (
+        "./.standards-profile",
+        "",
+        ("recommended", "frappe-major = 16\n"),
+    ),
+    "org profile extends an unknown built-in": (
+        "./.standards-profile",
+        "",
+        ("nope", ""),
+    ),
+    "named snapshot recommended@1.0": ("recommended@1.0", "", None),
+    "unknown built-in": ("nope", "", None),
+    "unknown key": ("recommended", "nope = 1\n", None),
+}
+CONFIG_ARGVS = (
+    ["config", "integration-branch"],
+    ["config", "site"],
+    ["config", "repo"],
+    ["config", "modules.ci"],
+    ["config", "profile.name"],
+    ["config", "listing.publish"],
+    ["config", "releases", "--json"],
+    ["config", "nope.nope"],
+    ["config"],
+    ["profile", "show", "--format", "json"],
+    ["profile", "show"],
+    ["profile", "show", "--explain"],
+    ["profile", "show", "--explain", "--format", "json"],
+)
+
+
+def _config_app(work: Path, label: str, profile: str, extra: str, org) -> Path:
+    files = {}
+    if org is not None:
+        extends, lines = org
+        files[".standards-profile/profile.toml"] = ORG_PROFILE.format(
+            extends=extends, extra=lines
+        )
+    root = work / ("config-" + re.sub(r"[^a-z0-9]+", "-", label.lower()))
+    return _fixture(
+        root / "app",
+        FRAPPE_APP.format(profile=profile) + extra,
+        frappe=True,
+        files=files,
+    )
+
+
+def configuration(results: Results, product, work: Path) -> None:
+    """``config`` and ``profile show``/``list``: the core's command with ``product``
+    against frappe-nix-tools' on the same app, exit code, stdout and stderr byte for
+    byte."""
+    from frappe_nix_tools import cli as frappe_cli
+    from standards_core import cli
+
+    def core_main(argv: list[str]) -> int:
+        return cli.main(product, argv)
+
+    for label, (profile, extra, org) in CONFIG_APPS.items():
+        app = _config_app(work, label, profile, extra, org)
+        for argv in CONFIG_ARGVS:
+            core = _run(core_main, argv, app)
+            frappe = _run(frappe_cli.main, argv, app)
+            results.same(f"{' '.join(argv)} ({label})", core, frappe)
+    app = work / "config-minimal" / "app"
+    results.same(
+        "profile list",
+        _run(core_main, ["profile", "list"], app),
+        _run(frappe_cli.main, ["profile", "list"], app),
+    )
+    bare = work / "config-bare"
+    bare.mkdir()
+    _git(bare, "init", "-q")
+    (bare / "pyproject.toml").write_text('[project]\nname = "demo_app"\n')
+    for argv in (["config", "site"], ["profile", "show"]):
+        results.same(
+            f"{' '.join(argv)} (not opted in)",
+            _run(core_main, argv, bare),
+            _run(frappe_cli.main, argv, bare),
+        )
+
+
+PIN_REV = "c" * 40
+
+
+def pin_paths(results: Results, product, work: Path) -> None:
+    """``pin-path``: the core's command with ``product`` against frappe-nix-tools'
+    over one app whose flake.lock pins a tarball (``FRAPPE_NIX_PIN_URL``), each side
+    from an empty pins directory: exit code, stdout and stderr byte for byte."""
+    import shutil
+    import tarfile
+
+    from frappe_nix_tools import cli as frappe_cli
+    from standards_core import cli
+    from standards_core.common import nar
+
+    def core_main(argv: list[str]) -> int:
+        return cli.main(product, argv)
+
+    root = work / "pins"
+    tree = root / "src" / f"semgrep-rules-{PIN_REV}"
+    (tree / "rules").mkdir(parents=True)
+    (tree / "rules" / "a.yml").write_text("rules: []\n")
+    (tree / "README.md").write_text("rules\n")
+    with tarfile.open(root / "semgrep-rules.tar.gz", "w:gz") as tar:
+        tar.add(tree, arcname=tree.name)
+
+    def lock(nar_hash: str) -> str:
+        node = {
+            "type": "github",
+            "owner": "frappe",
+            "repo": "semgrep-rules",
+            "rev": PIN_REV,
+            "narHash": nar_hash,
+        }
+        return json.dumps(
+            {
+                "version": 7,
+                "root": "root",
+                "nodes": {
+                    "root": {"inputs": {"frappe-semgrep-rules": "rules"}},
+                    "rules": {"locked": node},
+                },
+            }
+        )
+
+    app = root / "app"
+    (app / "sub").mkdir(parents=True)
+    _git(app, "init", "-q")
+    (app / "flake.lock").write_text(lock(nar.nar_hash(tree)))
+    (app / "bad.lock").write_text(lock("sha256-" + "A" * 43 + "="))
+    url = f"file://{root}/{{repo}}.tar.gz"
+    cases = {
+        "fetched": (["pin-path", "frappe-semgrep-rules"], app, url),
+        "from a subdirectory": (["pin-path", "frappe-semgrep-rules"], app / "sub", url),
+        "--writable": (["pin-path", "frappe-semgrep-rules", "--writable"], app, url),
+        "unknown input": (["pin-path", "pilot"], app, url),
+        "no lock": (
+            ["pin-path", "pilot", "--lock", str(app / "missing.lock")],
+            app,
+            url,
+        ),
+        "narHash mismatch": (
+            ["pin-path", "frappe-semgrep-rules", "--lock", str(app / "bad.lock")],
+            app,
+            url,
+        ),
+        "bad URL template": (
+            ["pin-path", "frappe-semgrep-rules"],
+            app,
+            "file:///{nope}",
+        ),
+    }
+    for label, (argv, cwd, pin_url) in cases.items():
+        runs = []
+        for main in (core_main, frappe_cli.main):
+            shutil.rmtree(app / ".dev-dist", ignore_errors=True)
+            with mock.patch.dict(os.environ, {"FRAPPE_NIX_PIN_URL": pin_url}):
+                runs.append(_run(main, argv, cwd))
+        results.same(f"pin-path ({label})", runs[0], runs[1])
+    # A tree already there is hashed again and reused.
+    shutil.rmtree(app / ".dev-dist", ignore_errors=True)
+    runs = []
+    with mock.patch.dict(os.environ, {"FRAPPE_NIX_PIN_URL": url}):
+        _run(core_main, ["pin-path", "frappe-semgrep-rules"], app)
+        for main in (core_main, frappe_cli.main):
+            runs.append(_run(main, ["pin-path", "frappe-semgrep-rules"], app))
+    results.same("pin-path (reused)", runs[0], runs[1])
 
 
 OWN_FILES = {
@@ -1010,7 +1249,13 @@ def main(argv: list[str]) -> int:
     # argparse wraps to the terminal: one width for both products.
     os.environ["COLUMNS"] = "100"
     os.environ.update(GIT_ENV)
-    product = frappe_product()
+    real = real_product()
+    product = frappe_product(real)
+    print(
+        "product: frappe_nix_tools.product.PRODUCT"
+        if real is not None
+        else "product: the stub with frappe-nix's values (frappe-nix has no PRODUCT)"
+    )
     results = Results()
     headers(results, product)
     reports(results, product)
@@ -1021,6 +1266,8 @@ def main(argv: list[str]) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         commands(results, product, Path(tmp))
         first_opt_in(results, product, Path(tmp))
+        configuration(results, real or product, Path(tmp))
+        pin_paths(results, real or product, Path(tmp))
     print(f"{'FAIL' if results.failed else 'ok'}: {results.failed} difference(s)")
     return 1 if results.failed else 0
 

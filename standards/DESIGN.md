@@ -2187,8 +2187,11 @@ see it). A script, not a flake check (devops-nix has no frappe-nix input, and mu
 devops-nix). Given a frappe-nix checkout path, it builds the stub product with Frappe string values
 (identity, markers, help texts, first-opt-in message, `url_placeholders`, `ci.arg_aliases`) and compares, on a
 fixture app, against frappe-nix-tools' own output: `sync --format json` (key order), header lines, `profile show
---format json` (cfg key order), the first-opt-in refusal text, `repo-policy` renderings and `--help`. It runs
-from stage 3 on (§12) and in devops-nix CI when a frappe-nix ref is configured; S0 later takes it over.
+--format json` (cfg key order), the first-opt-in refusal text, `repo-policy` renderings and `--help`. From
+frappe-nix's stage F1 on it imports frappe-nix's own `PRODUCT`: its values replace the retyped ones, and
+`config`, `profile show`/`list` and `pin-path` run the core with it against frappe-nix-tools on the same apps,
+exit code, stdout and stderr byte for byte. It runs from stage 3 on (§12) and in devops-nix CI when a
+frappe-nix ref is configured; S0 later takes it over.
 
 ### 11.4 Conformance (`standards_core.testing.conformance.check(product)`)
 
