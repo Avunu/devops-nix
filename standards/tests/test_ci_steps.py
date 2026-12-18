@@ -2,7 +2,9 @@
 fast-forward guards and the drift issues (DESIGN §8), against a fake GitHub
 (``common.github.use``)."""
 
+import base64
 import dataclasses
+import hashlib
 import json
 import os
 import tempfile
@@ -1500,6 +1502,203 @@ class TestFastForward(FakeCase):
         )  # fmt: skip
         self.assertEqual(code, 2, err)
         self.assertIn("no release branch", err)
+
+
+class TestFastForwardYarnLock(FakeCase):
+    """The tags flow with a derived yarn.lock (DESIGN §8.2): the branch moves to one commit
+    on the tag that adds the lock, its tree the tag's tree plus yarn.lock, and D8 holds for
+    that commit. A stale or unmarked lock, or a tag with no pnpm-lock.yaml, writes nothing."""
+
+    SHA = "e" * 40  # the release tag's commit
+    OLD = "0" * 40  # the release branch's head before the release
+    TREE = "a" * 40  # the tag's tree
+    PNPM_BLOB = "b" * 40  # the tag's pnpm-lock.yaml
+    NEW_BLOB = "d" * 40  # the derived yarn.lock
+    NEW_TREE = "7" * 40  # the tag's tree plus yarn.lock
+    COMMIT = "c" * 40  # the derived commit
+    PNPM = b"lockfileVersion: '9.0'\n"
+
+    def yarn(self, pnpm=PNPM):
+        digest = hashlib.sha256(pnpm).hexdigest()
+        return f"# derived-from: pnpm-lock.yaml sha256={digest}\n__metadata:\n  version: 8\n"
+
+    def routes(
+        self,
+        before=OLD,
+        after=COMMIT,
+        tag_at=None,
+        pnpm=True,
+        changed=("yarn.lock",),
+        ancestor=False,
+    ):
+        state = {"head": before}
+
+        def move():
+            state["head"] = after
+            return {}
+
+        def head():
+            if state["head"] is None:
+                return 404
+            return {"object": {"sha": state["head"]}}
+
+        tree = (
+            [{"path": "pnpm-lock.yaml", "type": "blob", "sha": self.PNPM_BLOB}]
+            if pnpm
+            else []
+        )
+        return {
+            ("GET", f"repos/{REPO}/git/ref/tags/v1.3.0"): {
+                "object": {"type": "commit", "sha": tag_at or self.SHA}
+            },
+            ("GET", f"repos/{REPO}/git/commits/{self.SHA}"): {
+                "tree": {"sha": self.TREE}
+            },
+            ("GET", f"repos/{REPO}/git/trees/{self.TREE}"): {"tree": tree},
+            ("GET", f"repos/{REPO}/git/blobs/{self.PNPM_BLOB}"): {
+                "content": base64.b64encode(self.PNPM).decode()
+            },
+            ("GET", f"repos/{REPO}/git/ref/heads/version-16"): head,
+            ("GET", f"repos/{REPO}/compare/{before}...{self.SHA}"): {
+                "status": "ahead" if ancestor else "diverged"
+            },
+            ("GET", f"repos/{REPO}/compare/{self.SHA}...{self.COMMIT}"): {
+                "files": [{"filename": name} for name in changed]
+            },
+            ("POST", f"repos/{REPO}/git/blobs"): {"sha": self.NEW_BLOB},
+            ("POST", f"repos/{REPO}/git/trees"): {"sha": self.NEW_TREE},
+            ("POST", f"repos/{REPO}/git/commits"): {"sha": self.COMMIT},
+            ("PATCH", f"repos/{REPO}/git/refs/heads/version-16"): move,
+            ("POST", f"repos/{REPO}/git/refs"): move,
+        }
+
+    def ff(self, yarn=None, tag="v1.3.0", **kw):
+        return release.FastForward(
+            repo=REPO,
+            branch="version-16",
+            sha=self.SHA,
+            tag=tag,
+            scheme=SEMVER,
+            cfg={"major": 16},
+            yarn_lock=self.yarn() if yarn is None else yarn,
+            **kw,
+        )
+
+    def test_writes_the_derived_commit_and_moves_the_branch_to_it(self):
+        fake = self.use(Fake(self.routes()))
+        with mock.patch("builtins.print"):
+            ff = self.ff()
+            self.assertEqual(ff.run(), 0)
+        writes = fake.writes()
+        self.assertEqual(
+            [w[:2] for w in writes],
+            [
+                ("POST", f"repos/{REPO}/git/blobs"),
+                ("POST", f"repos/{REPO}/git/trees"),
+                ("POST", f"repos/{REPO}/git/commits"),
+                ("PATCH", f"repos/{REPO}/git/refs/heads/version-16"),
+            ],
+        )
+        blob, tree, commit, move = (w[2] for w in writes)
+        self.assertEqual(base64.b64decode(blob["content"]).decode(), self.yarn())
+        self.assertEqual(
+            tree,
+            {
+                "base_tree": self.TREE,
+                "tree": [
+                    {
+                        "path": "yarn.lock",
+                        "mode": "100644",
+                        "type": "blob",
+                        "sha": self.NEW_BLOB,
+                    }
+                ],
+            },
+        )
+        self.assertEqual(commit["tree"], self.NEW_TREE)
+        self.assertEqual(commit["parents"], [self.SHA, self.OLD])
+        self.assertEqual(move, {"sha": self.COMMIT, "force": False})
+        self.assertEqual(ff.moved, "true")
+
+    def test_a_branch_already_in_the_tag_history_is_not_a_second_parent(self):
+        fake = self.use(Fake(self.routes(ancestor=True)))
+        with mock.patch("builtins.print"):
+            self.assertEqual(self.ff().run(), 0)
+        commit = next(w[2] for w in fake.writes() if w[1].endswith("/git/commits"))
+        self.assertEqual(commit["parents"], [self.SHA])
+
+    def test_the_first_release_creates_the_branch_on_the_derived_commit(self):
+        fake = self.use(Fake(self.routes(before=None)))
+        with mock.patch("builtins.print"):
+            self.assertEqual(self.ff().run(), 0)
+        commit = next(w[2] for w in fake.writes() if w[1].endswith("/git/commits"))
+        self.assertEqual(commit["parents"], [self.SHA])
+        self.assertEqual(
+            fake.writes()[-1],
+            (
+                "POST",
+                f"repos/{REPO}/git/refs",
+                {"ref": "refs/heads/version-16", "sha": self.COMMIT},
+            ),
+        )
+
+    def test_a_stale_or_unmarked_lock_writes_nothing(self):
+        for yarn in (self.yarn(pnpm=b"other\n"), "__metadata:\n  version: 8\n"):
+            with self.subTest(yarn=yarn[:40]):
+                fake = self.use(Fake(self.routes()))
+                with mock.patch("builtins.print") as p:
+                    self.assertEqual(self.ff(yarn=yarn).run(), 1)
+                self.assertEqual(fake.writes(), [])
+                self.assertIn("derived-from marker", printed(p))
+
+    def test_a_tag_without_a_pnpm_lock_writes_nothing(self):
+        fake = self.use(Fake(self.routes(pnpm=False)))
+        with mock.patch("builtins.print") as p:
+            self.assertEqual(self.ff().run(), 1)
+        self.assertEqual(fake.writes(), [])
+        self.assertIn("has no pnpm-lock.yaml", printed(p))
+
+    def test_the_derived_commit_is_for_the_tag_commit_only(self):
+        fake = self.use(Fake(self.routes(tag_at="d" * 40)))
+        with mock.patch("builtins.print") as p:
+            self.assertEqual(self.ff().run(), 1)
+        self.assertEqual(fake.writes(), [])
+        self.assertIn("is not v1.3.0's commit", printed(p))
+
+    def test_a_yarn_lock_needs_a_tag(self):
+        fake = self.use(Fake(self.routes()))
+        with mock.patch("builtins.print") as p:
+            self.assertEqual(self.ff(tag="").run(), 1)
+        self.assertEqual(fake.requests, [])
+        self.assertIn("--yarn-lock needs --tag", printed(p))
+
+    def test_a_branch_that_does_not_read_back_the_derived_commit_is_d8(self):
+        self.use(Fake(self.routes(after=self.OLD)))
+        with mock.patch("builtins.print") as p:
+            ff = self.ff()
+            self.assertEqual(ff.run(), 1)
+        self.assertIn("not the derived commit", printed(p))
+        self.assertIn("(D8)", printed(p))
+        self.assertEqual(ff.moved, "false")
+
+    def test_the_derived_commit_may_change_only_yarn_lock(self):
+        self.use(Fake(self.routes(changed=("package.json", "yarn.lock"))))
+        with mock.patch("builtins.print") as p:
+            ff = self.ff()
+            self.assertEqual(ff.run(), 1)
+        self.assertIn("may only change yarn.lock (D8)", printed(p))
+        self.assertEqual(ff.moved, "false")
+
+    def test_dry_run_writes_nothing(self):
+        fake = self.use(Fake(self.routes()))
+        with mock.patch("builtins.print"):
+            ff = self.ff(dry_run=True)
+            self.assertEqual(ff.run(), 0)
+        self.assertEqual(fake.writes(), [])
+        self.assertTrue(
+            ff.calls[-1].startswith(f"PATCH repos/{REPO}/git/refs/heads/version-16")
+        )
+        self.assertEqual(ff.moved, "true")
 
 
 class TestFastForwardFromTheCheckout(CheckoutCase):

@@ -1737,6 +1737,13 @@ frappe's `FastForward`:
 
 A 403 gives the workflow-file text.
 
+**Derived yarn.lock** (`--yarn-lock FILE`, a pnpm app whose release branch carries a yarn 1 lock). B moves to
+a derived commit, not to T. Its tree is T's tree plus `yarn.lock`, and its parents are T, plus B's old head
+unless T's history already holds it, so the PATCH stays a fast-forward. FILE must carry the
+`# derived-from: pnpm-lock.yaml sha256=<hex>` marker that `pnpm-to-yarn convert` writes, and the hash must be
+the sha256 of T's own `pnpm-lock.yaml`; otherwise nothing is written. Step 3 then reads back the derived commit,
+and that commit must change `yarn.lock` alone (D8). `--yarn-lock` needs `--tag`.
+
 **`post-merge-bump` flow** (`develop+series`, A-amendment) has two steps. The composite action runs both in order.
 
 `ci bump --base origin/<series> [--push] [--dry-run]`:
