@@ -29,8 +29,10 @@ auto-merge under the safety rule (``<cli> ci enable-automerge``): only when the
 integration branch requires every enabled gate, else the label ``needs-review``. A
 branch that has a commit by anyone but the rollout (a ``chore(deps): <engine input>``
 commit by you, or by the bot the engine's rollout workflow commits as: its ``env.BOT``,
-read from the locked engine repository at ``--to``, ``engine.rollout_workflow``) is left
-alone, with a comment on its pull request, while that pull request is open or no pull
+read from the locked engine repository at ``--to``, ``engine.rollout_workflow``; a clean
+merge of the integration branch, as ``<cli> ci update-branches`` makes, is neither the
+rollout's nor another author's: it adds nothing of its own) is left alone, with a
+comment on its pull request, while that pull request is open or no pull
 request holds those commits. Once its latest pull request is merged or closed and the
 branch is still that pull request's head, the branch is stale and the next rollout
 replaces it. An auto-merge an earlier run enabled is turned off before the push (GitHub
@@ -368,6 +370,31 @@ def remote_head(root: Path, head: str) -> str:
     return out.split()[0] if out.strip() else ""
 
 
+def clean_integration_merge(
+    root: Path, tree: str, parents: list[str], integration: str
+) -> bool:
+    """Whether a commit of ``tree`` with ``parents`` is a clean merge of the
+    integration branch into the branch (what ``<cli> ci update-branches`` commits): two
+    parents, the second an ancestor of ``origin/<integration>``, and ``tree`` exactly
+    what ``git merge-tree --write-tree`` makes of the two parents, with no conflict.
+    Such a merge adds nothing the integration branch and the first parent lack, so a
+    rollout may replace it whoever made it. Anything else is ``False``: a conflict
+    resolved or an edit made in the merge, another branch merged, an octopus, and a git
+    without ``merge-tree --write-tree`` (before 2.38)."""
+    if len(parents) != 2:
+        return False
+    first, second = parents
+    try:
+        sh(
+            git_safe("merge-base", "--is-ancestor", second, f"origin/{integration}"),
+            root,
+        )
+        merged = sh(git_safe("merge-tree", "--write-tree", first, second), root)
+    except EnvError:
+        return False
+    return merged.split()[:1] == [tree]
+
+
 def foreign_commits(
     product: Product, root: Path, head: str, integration: str, own_email: str, bot: str
 ) -> list[str]:
@@ -376,23 +403,28 @@ def foreign_commits(
     commit both authored and committed by exactly ``bot`` (``rollout_bot``) or by
     ``own_email`` (this command run by hand). Any other bot's commit is foreign,
     whatever its subject, and so is a rollout commit someone else amended or rebased
-    (its committer)."""
+    (its committer). A clean merge of the integration branch into ``head``
+    (``clean_integration_merge``) is not foreign, whoever made it: an app's
+    update-branches job keeps an open rollout pull request current that way."""
 
     def own(name: str, email: str) -> bool:
         return (bool(bot) and name == bot) or (bool(own_email) and email == own_email)
 
     ref = f"refs/remotes/origin/{head}"
     sh(git_safe("fetch", "-q", "origin", f"+refs/heads/{head}:{ref}"), root)
-    fmt = "--format=%an%x1f%ae%x1f%cn%x1f%ce%x1f%s"
+    fmt = "--format=%T%x1f%P%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%s"
     log = sh(git_safe("log", fmt, ref, "--not", f"origin/{integration}"), root)
     out: list[str] = []
     for line in log.splitlines():
-        name, email, cname, cemail, subject = [*line.split("\x1f"), "", "", "", ""][:5]
+        fields = [*line.split("\x1f"), "", "", "", "", "", "", ""][:7]
+        tree, parents, name, email, cname, cemail, subject = fields
         if (
             own(name, email)
             and own(cname, cemail)
             and subject.startswith(rolloutpatch.subject(product))
         ):
+            continue
+        if clean_integration_merge(root, tree, parents.split(), integration):
             continue
         out += [who for who in dict.fromkeys((name, cname)) if who not in out]
     return out

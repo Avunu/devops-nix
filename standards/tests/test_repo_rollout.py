@@ -320,6 +320,185 @@ class TestForeignCommits(OriginCase):
         self.assertEqual(self.foreign(), [BOT, "Maintainer"])
 
 
+CI_BOT = "example-ci[bot]"
+MERGE = f"Merge branch 'develop' into {HEAD}"
+
+
+class Branches:
+    """A working clone of ``case``'s origin for building standards/stub-nix's history:
+    commits on develop and on the branch, and merges into the branch, each as a named
+    author and pushed at once."""
+
+    def __init__(self, case) -> None:
+        self.root = case.tmp / f"work-{len(list(case.tmp.glob('work-*')))}"
+        subprocess.run(
+            ["git", "clone", "-q", str(case.origin), str(self.root)], check=True
+        )
+
+    def run(self, *args: str, who: str = "Human", check: bool = True) -> int:
+        env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": who,
+            "GIT_AUTHOR_EMAIL": f"{who}@example.com",
+            "GIT_COMMITTER_NAME": who,
+            "GIT_COMMITTER_EMAIL": f"{who}@example.com",
+        }
+        cmd = ["git", "-c", "maintenance.auto=false", "-C", str(self.root), *args]
+        res = subprocess.run(cmd, check=False, env=env, capture_output=True, text=True)
+        if check and res.returncode != 0:
+            raise AssertionError(f"{args}: {res.stderr}")
+        return res.returncode
+
+    def commit(self, branch: str, path: str, text: str, who: str, subject: str) -> None:
+        """A commit on ``branch`` (made from develop when origin has none) that writes
+        ``path``, pushed."""
+        self.run("fetch", "-q", "origin")
+        has = self.run("rev-parse", "-q", "--verify", f"origin/{branch}", check=False)
+        self.run(
+            "checkout",
+            "-q",
+            "-B",
+            branch,
+            f"origin/{branch}" if has == 0 else "origin/develop",
+        )
+        (self.root / path).write_text(text)
+        self.run("add", "-A")
+        self.run("commit", "-q", "-m", subject, who=who)
+        self.run("push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+
+    def merge(
+        self,
+        source: str = "develop",
+        who: str = CI_BOT,
+        edit: tuple[str, str] | None = None,
+        resolve: str | None = None,
+    ) -> None:
+        """Merge ``origin/<source>`` into standards/stub-nix as ``who``, pushed: with
+        ``edit`` (path, text) written into the merge, with ``resolve`` the text every
+        conflicted file is resolved to."""
+        self.run("fetch", "-q", "origin")
+        self.run("checkout", "-q", "-B", HEAD, f"origin/{HEAD}")
+        subject = f"Merge branch '{source}' into {HEAD}"
+        code = self.run(
+            "merge", "-q", "--no-ff", "--no-commit", f"origin/{source}", check=False
+        )
+        if code != 0:
+            assert resolve is not None, "the merge conflicts"
+            files = subprocess.run(
+                ["git", "-C", str(self.root), "diff", "--name-only", "--diff-filter=U"],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.split()
+            for f in files:
+                (self.root / f).write_text(resolve)
+        if edit:
+            (self.root / edit[0]).write_text(edit[1])
+        self.run("add", "-A")
+        self.run("commit", "-q", "-m", subject, who=who)
+        self.run("push", "-q", "origin", f"HEAD:refs/heads/{HEAD}")
+
+
+class TestIntegrationMerges(OriginCase):
+    """A clean merge of develop into standards/stub-nix (an app's update-branches job)
+    is no one's commit; any other merge is its author's."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.work = Branches(self)
+        push_commit(
+            self,
+            BOT,
+            f"1+{BOT}@users.noreply.github.com",
+            "chore(deps): stub-nix v1.1.0",
+        )
+
+    def foreign(self) -> list[str]:
+        # The rollout's clone is fresh: it has develop as origin has it now.
+        git(self.clone, "fetch", "-q", "origin")
+        return rollout.foreign_commits(
+            ROLLOUT_STUB, self.clone, HEAD, "develop", "person@example.com", BOT
+        )
+
+    def advance_develop(self, n: int) -> None:
+        self.work.commit("develop", f"dev{n}.txt", f"{n}\n", "Dev", f"feat: {n}")
+
+    def test_clean_merges_of_develop_are_no_one_s(self):
+        for n in range(3):
+            self.advance_develop(n)
+            self.work.merge()
+        self.assertEqual(self.foreign(), [])
+
+    def test_a_merge_with_a_conflict_resolved_is_foreign(self):
+        self.work.commit("develop", "fix.txt", "develop's\n", "Dev", "fix: develop")
+        self.work.merge(resolve="resolved\n")
+        self.assertEqual(self.foreign(), [CI_BOT])
+
+    def test_a_merge_with_an_edit_of_its_own_is_foreign(self):
+        self.advance_develop(1)
+        self.work.merge(edit=("extra.txt", "slipped in\n"))
+        self.assertEqual(self.foreign(), [CI_BOT])
+
+    def test_a_merge_of_another_branch_is_foreign(self):
+        self.work.commit("feature", "feature.txt", "f\n", "Feature", "feat: f")
+        self.work.merge("feature")
+        self.assertCountEqual(self.foreign(), [CI_BOT, "Feature"])
+
+    def test_a_hand_commit_among_clean_merges_is_the_only_foreign_one(self):
+        self.advance_develop(1)
+        self.work.merge()
+        self.work.commit(HEAD, "hand.txt", "hand\n", "Human", "fix: by hand")
+        self.advance_develop(2)
+        self.work.merge()
+        self.assertEqual(self.foreign(), ["Human"])
+
+    def test_without_merge_tree_write_tree_a_merge_is_foreign(self):
+        """A git before 2.38 has no ``merge-tree --write-tree``: the merge stays
+        foreign."""
+        self.advance_develop(1)
+        self.work.merge()
+        sh = rollout.sh
+
+        def old_git(cmd, cwd, *, scrub=None):
+            if "merge-tree" in cmd:
+                raise EnvError("git merge-tree: unknown option `write-tree'")
+            return sh(cmd, cwd, scrub=scrub)
+
+        with mock.patch.object(rollout, "sh", side_effect=old_git):
+            self.assertEqual(self.foreign(), [CI_BOT])
+
+    def test_the_rollout_replaces_a_branch_kept_current_by_merges(self):
+        for n in range(2):
+            self.advance_develop(n)
+            self.work.merge()
+        seen = git(self.origin, "rev-parse", HEAD).strip()
+        fresh = self.tmp / "fresh"
+        subprocess.run(["git", "clone", "-q", str(self.origin), str(fresh)], check=True)
+        self.clones[(R, None)] = fresh
+        self.gh.routes[("GET", OPEN)] = [{"number": 5, "html_url": PR5}]
+        self.gh.routes[("GET", f"repos/{R}/pulls?state=open&per_page=100")] = []
+        code, out, err = run_cli(
+            ROLLOUT_STUB, "repo", "rollout", "--repo", R, "--to", "v1.2.0"
+        )
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn("has commits by", out + err)
+        pushed = git(self.origin, "rev-parse", HEAD).strip()
+        self.assertNotEqual(pushed, seen)
+        self.assertEqual(
+            git(self.origin, "log", "-1", "--format=%s", HEAD).strip(), SUBJECT
+        )
+        # One commit on develop: the merges are gone, and develop's work is kept.
+        self.assertEqual(
+            git(self.origin, "rev-list", "--count", f"develop..{HEAD}").strip(), "1"
+        )
+        self.assertEqual(
+            git(self.origin, "rev-parse", f"{HEAD}^").strip(),
+            git(self.origin, "rev-parse", "develop").strip(),
+        )
+        self.assertEqual(self.disarmed[:1], [PR5])
+        self.assertTrue(any(c[:3] == ("pr", "edit", "5") for c in self.gh.cli_calls))
+
+
 LOCKED = {"owner": "example", "repo": "stub-nix"}
 
 
