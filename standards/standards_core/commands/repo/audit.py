@@ -262,6 +262,10 @@ def _days_since(stamp: str | None) -> float:
     if not stamp:
         return 0.0
     when = dt.datetime.fromisoformat(stamp)
+    if when.tzinfo is None:
+        # GitHub's stamps carry Z; one without a zone is read as UTC, not
+        # subtracted from an aware now (TypeError).
+        when = when.replace(tzinfo=dt.UTC)
     return (dt.datetime.now(dt.UTC) - when).total_seconds() / 86400
 
 
