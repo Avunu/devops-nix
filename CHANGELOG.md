@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.16.0](https://github.com/Avunu/devops-nix/compare/v1.15.0...v1.16.0) (2026-12-18)
+
+
+### Features
+
+* **lib:** lib.portLease, ports leased at devenv up for any product ([#136](https://github.com/Avunu/devops-nix/issues/136)) ([30ed0c0](https://github.com/Avunu/devops-nix/commit/30ed0c067e614bd395e01215b7a4799a5e828e74))
+* **standards:** name the unit with Identity.noun in core messages ([#139](https://github.com/Avunu/devops-nix/issues/139)) ([6fcf3d2](https://github.com/Avunu/devops-nix/commit/6fcf3d276a91e60cbf8759347da94ea87d9dd9c0))
+* **standards:** run the frappe harness on frappe-nix's own PRODUCT ([#138](https://github.com/Avunu/devops-nix/issues/138)) ([4a71c92](https://github.com/Avunu/devops-nix/commit/4a71c92c5f13c574400c5bee680fd892099f242b))
+* **standards:** version-scheme and tag-prefix inputs on standards-release-ff ([#140](https://github.com/Avunu/devops-nix/issues/140)) ([d4d06f3](https://github.com/Avunu/devops-nix/commit/d4d06f3d34b53a4a6cec96b9770cda5518d610a0))
+
+
+### Bug Fixes
+
+* **deps:** bump googleapis/release-please-action ([#135](https://github.com/Avunu/devops-nix/issues/135)) ([d4f7d98](https://github.com/Avunu/devops-nix/commit/d4f7d98efa6ddef311234e26e70c9b7ac817d2cf))
+
 ## [1.15.0](https://github.com/Avunu/devops-nix/compare/v1.14.0...v1.15.0) (2026-12-17)
 
 
