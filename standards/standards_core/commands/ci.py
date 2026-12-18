@@ -370,6 +370,12 @@ def run_fast_forward(args: argparse.Namespace) -> int:
     integration = args.integration or cfg.get("integration-branch", "")
     if not args.tag and not integration:
         raise ConfigError("give --tag, or --integration for the required checks")
+    yarn_lock = ""
+    if args.yarn_lock:
+        try:
+            yarn_lock = Path(args.yarn_lock).read_text(encoding="utf-8")
+        except OSError as e:
+            raise ConfigError(f"--yarn-lock: cannot read {args.yarn_lock}: {e}") from e
     ff = release.FastForward(
         repo=_repo(args),
         branch=args.release_branch,
@@ -382,6 +388,7 @@ def run_fast_forward(args: argparse.Namespace) -> int:
         wait=args.wait_checks,
         dispatch_after=tuple(args.dispatch_after),
         dry_run=args.dry_run,
+        yarn_lock=yarn_lock,
     )
     code = ff.run()
     output(moved=ff.moved)
@@ -879,6 +886,12 @@ def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
         "--tag",
         "the release tag the branch must equal (tags flow); without it the required"
         " checks of --sha must pass",
+        default="",
+    )
+    s.add(
+        "--yarn-lock",
+        "the FILE of pnpm-to-yarn's yarn.lock for the tag's pnpm-lock.yaml: the branch moves to"
+        " a commit on the tag that adds it, not to the tag (tags flow; DESIGN §8.2)",
         default="",
     )
     s.add(
