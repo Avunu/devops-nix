@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.17.0](https://github.com/Avunu/devops-nix/compare/v1.16.0...v1.17.0) (2026-12-18)
+
+
+### Features
+
+* **standards:** fast-forward the release branch to a derived yarn.lock ([#144](https://github.com/Avunu/devops-nix/issues/144)) ([6273d7e](https://github.com/Avunu/devops-nix/commit/6273d7ebb3e3ff2d85702cd58dfd44079ea03d98))
+
+
+### Bug Fixes
+
+* **standards:** let clean integration merges through repo rollout's foreign-commit check ([#143](https://github.com/Avunu/devops-nix/issues/143)) ([987deb7](https://github.com/Avunu/devops-nix/commit/987deb7ac3316214a6fc613c56baddbb151b8c2c))
+* **standards:** read a zone-less stamp as UTC in repo audit's run ages ([#141](https://github.com/Avunu/devops-nix/issues/141)) ([30a30a9](https://github.com/Avunu/devops-nix/commit/30a30a9866eb2c2dd69a153901f4f030c73b9d38))
+
 ## [1.16.0](https://github.com/Avunu/devops-nix/compare/v1.15.0...v1.16.0) (2026-12-18)
 
 
