@@ -64,6 +64,13 @@ inputs:
       `--tag-prefix` for the move (`v`): the prefix of the release tags. Empty passes
       nothing: the checkout's `releases.tag-prefix`.
     default: ""
+  yarn-lock:
+    description: >-
+      The derived yarn.lock file for the tags flow (`--yarn-lock`, DESIGN §8.2): the branch
+      moves to a commit on the tag that adds it, not to the tag. A path to the file (absolute,
+      or relative to the checkout) that `pnpm-to-yarn convert` wrote for the tag's
+      pnpm-lock.yaml; needs `tag`. Empty passes nothing.
+    default: ""
   bump:
     description: "`true`: run `<cli> ci bump --push` first (the post-merge-bump flow)."
     default: "false"
@@ -114,6 +121,7 @@ runs:
         TAG: ${{ inputs.tag }}
         VERSION_SCHEME: ${{ inputs.version-scheme }}
         TAG_PREFIX: ${{ inputs.tag-prefix }}
+        YARN_LOCK: ${{ inputs.yarn-lock }}
         BUMP: ${{ inputs.bump }}
         BASE: ${{ inputs.base }}
         WAIT_CHECKS: ${{ inputs.wait-checks }}
