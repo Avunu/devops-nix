@@ -283,7 +283,7 @@ jobs:
           hardened: "true"
           source: Avunu/odoo-nix
           project: py/odoo_nix_tools
-          git-sources: Avunu/nix-devops
+          git-sources: Avunu/nix-devops Avunu/python-devops-nix
           working-directory: ${{ runner.temp }}/lock-Avunu
 
       - name: The hash-locked tools
@@ -320,7 +320,7 @@ jobs:
           hardened: "true"
           source: Avunu/odoo-nix
           project: py/odoo_nix_tools
-          git-sources: Avunu/nix-devops
+          git-sources: Avunu/nix-devops Avunu/python-devops-nix
           working-directory: ${{ runner.temp }}/lock-someone-else
 
       - name: A lock from another repository is refused
@@ -340,7 +340,7 @@ jobs:
           hardened: "true"
           source: Avunu/odoo-nix
           project: py/odoo_nix_tools
-          git-sources: Avunu/nix-devops
+          git-sources: Avunu/nix-devops Avunu/python-devops-nix
           working-directory: ${{ runner.temp }}/lock-unmerged
 
       - name: A commit that is not on the source's default branch is refused
@@ -363,7 +363,7 @@ jobs:
           hardened: "true"
           source: Avunu/odoo-nix
           project: py/odoo_nix_tools
-          git-sources: Avunu/nix-devops
+          git-sources: Avunu/nix-devops Avunu/python-devops-nix
           working-directory: ${{ runner.temp }}/lock-Avunu
 
       - name: GH_HOST in the job's environment is refused
@@ -396,7 +396,7 @@ jobs:
           hardened: "true"
           source: Avunu/odoo-nix
           project: py/odoo_nix_tools
-          git-sources: Avunu/nix-devops
+          git-sources: Avunu/nix-devops Avunu/python-devops-nix
           working-directory: ${{ runner.temp }}/lock-Avunu
 
       - name: A uv in the tool cache that is not the pinned binary is refused
