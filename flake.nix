@@ -53,7 +53,8 @@
           "aarch64-darwin"
         ];
 
-        # This flake's package set: nixpkgs that allows exactly one unfree
+        # This flake's package set: nixpkgs with the overlays below, so that
+        # `pkgs.wkhtmltopdf` is pdfkiln, and that allows exactly one unfree
         # package, google-chrome, which the darwin pdfkiln wrapper runs
         # (packages/pdfkiln.nix). Nothing else here is unfree-allowed.
         # `_module.args.pkgs` is how flake-parts sets perSystem's `pkgs`; its
@@ -65,6 +66,7 @@
               {
                 _module.args.pkgs = import nixpkgs {
                   inherit system;
+                  overlays = [ self.overlays.default ];
                   config.allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) [ "google-chrome" ];
                 };
               };
@@ -83,6 +85,17 @@
           # modules/<name>.nix becomes flakeModules.<name>, a flake-parts module
           # a product imports. None ships yet.
           flakeModules = entries ./modules;
+
+          # overlays/<name>.nix is `final: prev: { … }` and becomes
+          # overlays.<name>; overlays.default applies every one. A product
+          # adds `overlays.default` to its own nixpkgs, and what it and its
+          # dependencies take from `pkgs` is then replaced, as wkhtmltopdf is
+          # by pdfkiln.
+          overlays =
+            let
+              each = lib.mapAttrs (_: import) (entries ./overlays);
+            in
+            each // { default = lib.composeManyExtensions (lib.attrValues each); };
         };
 
         perSystem =
