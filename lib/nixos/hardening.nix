@@ -104,8 +104,8 @@ let
       addressFamilies = [ "AF_NETLINK" ];
     };
 
-    # wkhtmltopdf (frappe-nix's wkhtmltopdf.enable). `pkgs.wkhtmltopdf` is
-    # pdfkiln (overlays/wkhtmltopdf.nix), which drives Chromium with its
+    # wkhtmltopdf (frappe-nix's wkhtmltopdf.enable), which is pdfkiln
+    # (packages/pdfkiln.nix), not nixpkgs' wkhtmltopdf. It drives Chromium with its
     # sandbox on, and a caller cannot pass --kiln-no-sandbox through the
     # products' PDF code. So this is the chromium profile, plus chroot(2):
     # the sandbox's last step is a chroot to an empty directory, which is

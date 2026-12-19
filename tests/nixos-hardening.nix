@@ -114,7 +114,9 @@ in
         profiles = [ "chromium" ];
       };
       harden-wkhtmltopdf = unit {
-        script = "${lib.getExe pkgs.wkhtmltopdf} ${html} ${state}/wkhtmltopdf.pdf";
+        script = "${
+          lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.pdfkiln
+        } ${html} ${state}/wkhtmltopdf.pdf";
         profiles = [ "wkhtmltopdf" ];
       };
       # A unit that still runs as root names the capabilities it keeps.
