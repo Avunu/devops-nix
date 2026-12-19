@@ -6,7 +6,7 @@ against frappe-nix-tools 2.2.1 (`py/frappe_nix_tools/frappe_nix_tools/`, read on
 
 Revised the same day after an independent review: §13 lists each critique item and where it was resolved.
 
-`standards-core` (import `standards_core`) is a pip-installable distribution at `devops-nix/standards/`.
+`standards-core` (import `standards_core`) is a pip-installable distribution at `nix-devops/standards/`.
 It is a generalised **copy** of frappe-nix's app-standards engine. Every Frappe concern sits behind a `Product`
 object (§3). odoo-nix is the first product. frappe-nix moves onto the core later, in a separate coordinated
 phase. Nothing in frappe-nix changes in this round.
@@ -59,7 +59,7 @@ Terms used below:
   be byte-identical on it: every Frappe string becomes a product value with the same text (§2, "Frappe value").
   That includes what the S0 harness compares: report JSON, header lines, `profile show`, first-opt-in text and
   `--help` (§6.1). The frappe parity harness (§11.3) checks this from v1 on, outside `standards/`.
-- No reusable workflows in devops-nix. Only composite actions; the job graph stays in each product (A5).
+- No reusable workflows in nix-devops. Only composite actions; the job graph stays in each product (A5).
 - No tags or GitHub releases for the develop+series flow (B3 "Deferred").
 - No Nix evaluation inside `--check` (unchanged: `--check` runs no `nix`, `uv`, `npm` or `yarn`).
 
@@ -308,7 +308,7 @@ class Engine:
     init_app: str  # "kit-init": flake app run as `nix run --no-pure-eval .#<init_app> -- --sync`
     version_file: str = "version.txt"  # read from the locked engine tree to decide a re-exec
     tool_python: str = "3.12"  # `uv tool run --python` for audit's pinned tool runs
-    base_input: str = "devops-nix"  # the engine's input that locks this core (§9.4)
+    base_input: str = "nix-devops"  # the engine's input that locks this core (§9.4)
     rollout_workflow: str = ""  # the engine's rollout workflow, whose env.BOT `repo rollout` reads; "" → none (§16.B)
 
 
@@ -1899,7 +1899,7 @@ These are copied (§2.4). The update-branches bot rule:
 - never release-please, `autorelease:` labels or forks;
 - `expected_head_sha`, a limit per run, and dispatch on a `GITHUB_TOKEN` update.
 
-### 8.5 Composite actions (`devops-nix/.github/actions/`)
+### 8.5 Composite actions (`nix-devops/.github/actions/`)
 
 Every action:
 
@@ -1996,7 +1996,7 @@ build-backend = "flit_core.buildapi"
 
 [project]
 name = "standards-core"
-version = "1.3.0"                    # release-please extra-file; starts at 1.3.0 (devops-nix v1.2.x released)
+version = "1.3.0"                    # release-please extra-file; starts at 1.3.0 (nix-devops v1.2.x released)
 description = "Managed files, profiles, CI steps and fleet tools for product plugins"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -2023,9 +2023,9 @@ name = "standards_core"
 package = { pkgs, python ? pkgs.python3, rev ? null }:   # buildPythonPackage over ../standards (fileset minus tests, *.pyc)
   # flit-core; deps from python.pkgs (jinja2 tomlkit packaging pyyaml); pythonRuntimeDepsCheck on;
   # postInstall writes $out/${python.sitePackages}/standards_core/_source.json = { rev } when rev != null.
-  # Products pass rev = inputs.devops-nix.rev.
-pins = { pkgs, src, product, owner }:                    # lib.checks.mk script: flake.lock node "devops-nix" rev
-  # == the sha in src/py/**/pyproject.toml's standards-core URL == every <owner>/devops-nix/...@sha in
+  # Products pass rev = inputs.nix-devops.rev.
+pins = { pkgs, src, product, owner }:                    # lib.checks.mk script: flake.lock node "nix-devops" rev
+  # == the sha in src/py/**/pyproject.toml's standards-core URL == every <owner>/nix-devops/...@sha in
   # .github/** (python -m standards_core.testing.pins --root src --owner <owner>)
 conformance = { pkgs, product, package, module }:        # runs python -m standards_core.testing.conformance <module>
   # with the product package on PYTHONPATH (module = "kit_nix_tools.product:PRODUCT")
@@ -2047,21 +2047,21 @@ check = { pkgs, interpreters ? pythonLib.defaultInterpreters }:  # the core suit
   - Product *concepts* are a review matter, not a grep: the core reads no product context key (for example
     `tools_deps`; `UvLockHandler` takes a `packages` callable instead, §5.1).
 - The frappe parity harness (§11.3) names the product and so lives outside the grep's paths, in
-  `devops-nix/parity/frappe/`.
+  `nix-devops/parity/frappe/`.
 
 ### 10.3 How products depend on the core
 
 - **pip.** The product declares
-  `"standards-core @ git+https://github.com/<owner>/devops-nix@<sha>#subdirectory=standards"` in
+  `"standards-core @ git+https://github.com/<owner>/nix-devops@<sha>#subdirectory=standards"` in
   `[project].dependencies`. uv and flit accept the URL dependency inside a URL-installed product (A4). In
   development, a path source (`[tool.uv.sources] standards-core = { path = "…/standards", editable = true }`) is
   used until push (plan execution mechanics).
-- **Nix.** The product package lists `base.lib.standards.package { inherit pkgs python; rev = inputs.devops-nix.rev; }`
+- **Nix.** The product package lists `base.lib.standards.package { inherit pkgs python; rev = inputs.nix-devops.rev; }`
   in `dependencies`.
 - **Pins check.** The product adds `lib.standards.pins` as a `standards-core-pins` check: the lock node, the URL and
   the action `@sha` must be equal.
 - **Reachability.** "Reachable from main or a `v*` tag" needs the network, so it is the same module with
-  `--reachable https://github.com/<owner>/devops-nix` in the product's CI (a `git fetch` plus
+  `--reachable https://github.com/<owner>/nix-devops` in the product's CI (a `git fetch` plus
   `git merge-base --is-ancestor`), not a sandboxed check.
 - **Moving pins.** The product's `bump-base` rewrites all three, plus the dev `uv.lock`.
 
@@ -2189,15 +2189,15 @@ Every test is a `unittest.TestCase` collected by pytest. The rewrite rules:
 | `test_repo_targets.py` | `repo targets` text and JSON rows, `branches` fallback, `private`, a not-opted-in target, facts from the clone, clone directory named after the repository |
 | `test_conformance.py` | both stubs conform; a broken stub copy fails each rule of §11.4 once |
 
-**Frappe parity harness** (`devops-nix/parity/frappe/`, outside `standards/` so the neutrality grep does not
-see it). A script, not a flake check (devops-nix has no frappe-nix input, and must not: frappe-nix locks
-devops-nix). Given a frappe-nix checkout path, it builds the stub product with Frappe string values
+**Frappe parity harness** (`nix-devops/parity/frappe/`, outside `standards/` so the neutrality grep does not
+see it). A script, not a flake check (nix-devops has no frappe-nix input, and must not: frappe-nix locks
+nix-devops). Given a frappe-nix checkout path, it builds the stub product with Frappe string values
 (identity, markers, help texts, first-opt-in message, `url_placeholders`, `ci.arg_aliases`) and compares, on a
 fixture app, against frappe-nix-tools' own output: `sync --format json` (key order), header lines, `profile show
 --format json` (cfg key order), the first-opt-in refusal text, `repo-policy` renderings and `--help`. From
 frappe-nix's stage F1 on it imports frappe-nix's own `PRODUCT`: its values replace the retyped ones, and
 `config`, `profile show`/`list` and `pin-path` run the core with it against frappe-nix-tools on the same apps,
-exit code, stdout and stderr byte for byte. It runs from stage 3 on (§12) and in devops-nix CI when a
+exit code, stdout and stderr byte for byte. It runs from stage 3 on (§12) and in nix-devops CI when a
 frappe-nix ref is configured; S0 later takes it over.
 
 ### 11.4 Conformance (`standards_core.testing.conformance.check(product)`)
@@ -2308,7 +2308,7 @@ requests the plan's milestones name ("core PR 1–4"; plan "Workstreams" and B7)
      `.github/workflows/selftest-standards.yml`.
    - `docs/library.md` (rule 6, Standards section), `docs/conventions.md` (shared exit codes and sync flags, the
      `<P>_*` names the core reads), and the release-please extra-files for `standards/`.
-   - A check that `uv tool install` works from a git URL, a path and an override (Verification, devops-nix).
+   - A check that `uv tool install` works from a git URL, a path and an override (Verification, nix-devops).
 10. **Retrofit of the change requests** (PR 5, §15).
     - Core: CR1 in full: `Identity.config_paths`, `Hooks.config_file`, `pyproject.config_path` through the hook
       (with `config_paths`, `config_rel`, `checkout_root`, `root_for`) and every read and write of the table
@@ -2786,14 +2786,14 @@ Deviations made while implementing, with the reason for each.
 ### Stage 9
 
 - **`testing/pins.py`** takes, besides §10.2's `--root`, `--owner` and `--reachable URL`: `--input` (the root
-  flake input, default `devops-nix`), `--repo` (its GitHub name, default the input's), `--pyproject GLOB`
+  flake input, default `nix-devops`), `--repo` (its GitHub name, default the input's), `--pyproject GLOB`
   (repeatable, default `py/**/pyproject.toml`; hidden directories and `node_modules` are skipped) and `--branch`
   (what `--reachable` reads, default `main`). It reads `standards-core @ …` in `[project].dependencies` and
   `[project.optional-dependencies]`; at least one is required, each must be `git+https://github.com/<owner>/<repo>@
   <40-hex>#subdirectory=standards`, and a `.github/**` reference on a comment line is not read (an action's usage
   comment names `@<sha>`). Owners compare case-insensitively (GitHub's). `--reachable` makes a blobless bare clone
   and asks `git for-each-ref --contains`. Exit 0, 1 (a problem), 2 (an argument), 3 (an unreadable lock, a failed
-  clone). `lib.standards.pins` takes `input ? "devops-nix"` and `pyprojects ? [ ]` to match, and names its
+  clone). `lib.standards.pins` takes `input ? "nix-devops"` and `pyprojects ? [ ]` to match, and names its
   check `<product>-standards-core-pins-check`. Its tests are `test_pins_check.py` (`test_pins.py` is
   `common/pins.py`'s).
 - **Action inputs beyond §8.5.** `working-directory` (default `.`) on every action that reads the checkout (all but

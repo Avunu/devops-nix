@@ -9,7 +9,7 @@ let
   inherit (pkgs) lib;
   checks = self.lib.checks.mk {
     inherit pkgs;
-    product = "devops-nix";
+    product = "nix-devops";
   };
   inherit (self.lib) nixos journald;
 

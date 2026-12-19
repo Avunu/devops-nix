@@ -5,5 +5,5 @@
 self.lib.checks.sharedConfig {
   inherit pkgs;
   src = self;
-  product = "devops-nix";
+  product = "nix-devops";
 }

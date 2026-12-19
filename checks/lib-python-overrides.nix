@@ -9,7 +9,7 @@ let
   inherit (pkgs) lib;
   checks = self.lib.checks.mk {
     inherit pkgs;
-    product = "devops-nix";
+    product = "nix-devops";
   };
 
   # A stand-in for what uv2nix builds: `files` ({ <site-packages path> =
@@ -141,5 +141,5 @@ checks.script "lib-python-overrides" { } ''
   expect ${fixed.cairocffi}/$site/cairocffi/__init__.py \
     "'${lib.getLib pkgs.cairo}/lib/${cairoSo}'"
   test -e ${layered.psycopg2}/product
-  echo "devops-nix: the override set applies to the stub set" | tee "$out"
+  echo "nix-devops: the override set applies to the stub set" | tee "$out"
 ''

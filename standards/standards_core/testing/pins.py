@@ -3,14 +3,19 @@
 A product reaches the core three ways, and each names one commit of the repository
 that ships it:
 
-- its ``flake.lock`` locks the root input (``--input``, default ``devops-nix``);
+- its ``flake.lock`` locks the root input (``--input``, default ``nix-devops``; a root
+  input still named ``devops-nix`` or ``python-devops-nix`` is accepted too);
 - its tools' ``pyproject.toml`` (``py/**/pyproject.toml``, or each ``--pyproject``
   glob) declares ``standards-core @ git+https://github.com/<owner>/<repo>@<sha>
   #subdirectory=standards``, the dependency ``uv tool install`` resolves with no Nix;
 - its ``.github/**`` workflows and actions use ``<owner>/<repo>/…@<sha>``: the
   composite actions and the reusable workflows.
 
-All three must be the same 40-hex commit of ``<owner>/<repo>`` on github.com::
+All three must be the same 40-hex commit of ``<owner>/<repo>`` on github.com. The
+repository was ``devops-nix`` (and ``python-devops-nix`` before that) before it was
+renamed ``nix-devops``, so any of the three names is accepted for it, in the lock, the
+URL and the ``uses:`` lines alike; ``--input`` / ``--repo`` naming another repository
+are matched exactly::
 
     python -m standards_core.testing.pins --root DIR --owner OWNER [--reachable URL]
 
@@ -46,7 +51,11 @@ from standards_core.common.report import (
     StandardsError,
 )
 
-DEFAULT_INPUT = "devops-nix"
+DEFAULT_INPUT = "nix-devops"
+# The names this repository has had, newest first. The legacy ones are accepted for
+# a product that has not renamed its input, its URL or its `uses:` lines yet; a
+# later release drops them.
+REPO_NAMES = ("nix-devops", "devops-nix", "python-devops-nix")
 DEFAULT_PYPROJECTS = ("py/**/pyproject.toml",)
 DISTRIBUTION = "standards-core"
 SUBDIRECTORY = "standards"
@@ -64,11 +73,21 @@ _URL = re.compile(
 _SKIP_PARTS = frozenset({"node_modules", "__pycache__"})
 
 
+def family(name: str) -> tuple[str, ...]:
+    """``name`` and the other names of the same repository, ``name`` first.
+
+    Only this repository's own names have others (``REPO_NAMES``)."""
+    if name not in REPO_NAMES:
+        return (name,)
+    return (name, *(n for n in REPO_NAMES if n != name))
+
+
 @dataclass
 class Report:
     """What the scan found: the locked commit, each pin, and every problem."""
 
     locked: str | None = None
+    input: str | None = None  # the root input that locks it, by the name it has
     urls: list[tuple[str, str]] = field(default_factory=list)  # (file, ref)
     uses: list[tuple[str, str]] = field(default_factory=list)  # (file:line, ref)
     problems: list[str] = field(default_factory=list)
@@ -76,13 +95,22 @@ class Report:
 
 def lock_rev(root: Path, owner: str, name: str, repo_name: str, report: Report) -> None:
     """The commit ``flake.lock``'s root input ``name`` locks, checked against
-    ``<owner>/<repo_name>`` on github.com."""
+    ``<owner>/<repo_name>`` on github.com.
+
+    For this repository the root input may have any of its names (``family``), and
+    the locked repository may too."""
     lock = flakelock.load(root / "flake.lock")
     _, root_node = flakelock.node_at(lock, []) or ("", {})
     root_inputs = root_node.get("inputs", {})
+    names = family(name)
+    if isinstance(root_inputs, dict):
+        name = next((n for n in names if n in root_inputs), name)
     if not isinstance(root_inputs, dict) or name not in root_inputs:
-        report.problems.append(f"flake.lock: the root has no {name} input")
+        report.problems.append(
+            f"flake.lock: the root has no {' or '.join(names)} input"
+        )
         return
+    report.input = name
     found = flakelock.node_at(lock, [name])
     if found is None:
         report.problems.append(f"flake.lock: the root's {name} input has no node")
@@ -99,7 +127,7 @@ def lock_rev(root: Path, owner: str, name: str, repo_name: str, report: Report) 
         return
     got = f"{locked.get('owner')}/{locked.get('repo')}"
     if str(locked.get("owner", "")).lower() != owner.lower() or (
-        locked.get("repo") != repo_name
+        locked.get("repo") not in family(repo_name)
     ):
         report.problems.append(f"{where} locks {got}, not {owner}/{repo_name}")
     rev = locked.get("rev")
@@ -166,7 +194,7 @@ def url_refs(
                 continue
             got = f"{shape.group('owner')}/{shape.group('repo')}"
             if shape.group("owner").lower() != owner.lower() or (
-                shape.group("repo") != repo_name
+                shape.group("repo") not in family(repo_name)
             ):
                 report.problems.append(
                     f"{rel}: {DISTRIBUTION} comes from {got}, not {owner}/{repo_name}"
@@ -193,9 +221,9 @@ def uses_refs(root: Path, owner: str, repo_name: str, report: Report) -> None:
     pattern = re.compile(
         r"(?<![A-Za-z0-9_.-])"
         + re.escape(owner)
-        + "/"
-        + re.escape(repo_name)
-        + r"/[^\s@'\"]+@(?P<ref>[^\s'\"#]+)",
+        + "/(?:"
+        + "|".join(re.escape(n) for n in family(repo_name))
+        + r")/[^\s@'\"]+@(?P<ref>[^\s'\"#]+)",
         re.IGNORECASE,
     )
     github = root / ".github"
@@ -243,7 +271,7 @@ def check(
             if _REV.fullmatch(ref) and ref != report.locked:
                 report.problems.append(
                     f"{where}: pins {ref[:12]}, but flake.lock locks"
-                    f" {input_name} {report.locked[:12]}"
+                    f" {report.input or input_name} {report.locked[:12]}"
                 )
     return report
 
@@ -368,7 +396,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if report.problems:
         return DRIFT
     print(
-        f"{args.input} {report.locked}: flake.lock, {len(report.urls)}"
+        f"{report.input or args.input} {report.locked}: flake.lock, {len(report.urls)}"
         f" {DISTRIBUTION} URL(s) and {len(report.uses)} .github reference(s) agree"
         + (" (reachable)" if args.reachable else "")
     )

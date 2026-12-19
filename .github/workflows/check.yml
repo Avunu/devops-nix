@@ -100,16 +100,24 @@ jobs:
           use-flakehub: false
 
       # The product's default branch, locked to one revision so evaluation and build see the
-      # same tree. It has adopted this flake once its root takes a `devops-nix` input.
+      # same tree. It has adopted this flake once its root takes a `nix-devops` input, or a
+      # `devops-nix` one (the repository's old name, still accepted until a later release).
       - name: Resolve ${{ matrix.product }}
         id: product
         run: |
           meta=$(nix flake metadata "github:Avunu/$PRODUCT" --refresh --json)
           rev=$(jq -r '.locked.rev' <<<"$meta")
-          adopted=$(jq '.locks.nodes[.locks.root].inputs // {} | has("devops-nix")' <<<"$meta")
+          # The root input's name: the new one, else the legacy one, else none.
+          input=$(jq -r '.locks.nodes[.locks.root].inputs // {}
+            | if has("nix-devops") then "nix-devops"
+              elif has("devops-nix") then "devops-nix"
+              else "" end' <<<"$meta")
+          adopted=false
+          if [ -n "$input" ]; then adopted=true; fi
           echo "ref=github:Avunu/$PRODUCT/$rev" >> "$GITHUB_OUTPUT"
           echo "adopted=$adopted" >> "$GITHUB_OUTPUT"
-          echo "$PRODUCT at $rev; takes devops-nix as an input: $adopted"
+          echo "input=$input" >> "$GITHUB_OUTPUT"
+          echo "$PRODUCT at $rev; takes nix-devops as an input (named '$input'): $adopted"
 
       # Before adoption there is nothing of this pull request in the product to test, and
       # its own CI already builds its checks unmodified.
@@ -117,7 +125,7 @@ jobs:
         if: steps.product.outputs.adopted != 'true'
         run: >-
           echo "::notice title=downstream ${PRODUCT} skipped::${PRODUCT} does not take
-          devops-nix as a flake input yet, so its checks cannot exercise this pull
+          nix-devops as a flake input yet, so its checks cannot exercise this pull
           request. This job builds them, with the input overridden to this head, once it does."
 
       - name: Build ${{ matrix.product }}'s checks against this head
@@ -125,8 +133,9 @@ jobs:
         shell: bash # -o pipefail, through the tee
         env:
           REF: ${{ steps.product.outputs.ref }}
+          INPUT: ${{ steps.product.outputs.input }}
         run: |
-          override=(--override-input devops-nix "$GITHUB_WORKSPACE")
+          override=(--override-input "$INPUT" "$GITHUB_WORKSPACE")
           names_json=$(nix eval --json "$REF#checks.x86_64-linux" \
             --apply builtins.attrNames "${override[@]}")
           mapfile -t names < <(jq -r '.[]' <<<"$names_json")

@@ -142,22 +142,22 @@ class TestCallers(CheckoutCase):
 class TestCoreRevision(CheckoutCase):
     """Row 3: the core's own revision against the engine's ``base_input`` in the lock."""
 
-    def lock_base(self, rev: str | None) -> None:
+    def lock_base(self, rev: str | None, name: str = "nix-devops") -> None:
         lock = json.loads(self.read("flake.lock"))
         if rev is not None:
-            lock["nodes"]["stub-nix"]["inputs"] = {"devops-nix": "pdn"}
+            lock["nodes"]["stub-nix"]["inputs"] = {name: "pdn"}
             lock["nodes"]["pdn"] = {
                 "locked": {
                     "type": "github",
                     "owner": "example",
-                    "repo": "devops-nix",
+                    "repo": name,
                     "rev": rev,
                     "narHash": "sha256-x",
                 },
                 "original": {
                     "type": "github",
                     "owner": "example",
-                    "repo": "devops-nix",
+                    "repo": name,
                 },
             }
         self.write("flake.lock", json.dumps(lock))
@@ -174,11 +174,37 @@ class TestCoreRevision(CheckoutCase):
         self.assertEqual(code, 3, out)
         self.assertIn(
             f"flake.lock (skew): version skew: standards-core {'b' * 12} is not the"
-            f" devops-nix {'c' * 12} that stub-nix locks",
+            f" nix-devops {'c' * 12} that stub-nix locks",
             out,
         )
         with mock.patch.dict(os.environ, ALLOW):
             self.assertEqual(self.check_with("b" * 40)[0], 0)
+
+    def test_the_legacy_base_names_are_still_read(self):
+        """An engine that has not renamed its input is skewed (or clean) all the same,
+        and the message names the input the lock has."""
+        for old in ("devops-nix", "python-devops-nix"):
+            with self.subTest(old=old):
+                self.synced()
+                self.lock_base("c" * 40, old)
+                code, out = self.check_with("b" * 40)
+                self.assertEqual(code, 3, out)
+                self.assertIn(
+                    f"standards-core {'b' * 12} is not the {old} {'c' * 12} that"
+                    " stub-nix locks",
+                    out,
+                )
+                self.assertEqual(self.check_with("c" * 40)[0], 0)
+
+    def test_the_new_base_name_wins_over_a_legacy_one(self):
+        self.synced()
+        self.lock_base("c" * 40, "nix-devops")
+        lock = json.loads(self.read("flake.lock"))
+        lock["nodes"]["stub-nix"]["inputs"]["devops-nix"] = "old"
+        lock["nodes"]["old"] = {"locked": {"type": "github", "rev": "d" * 40}}
+        self.write("flake.lock", json.dumps(lock))
+        self.commit()
+        self.assertEqual(self.check_with("c" * 40)[0], 0)
 
     def test_the_same_base_is_clean(self):
         self.synced()
@@ -261,7 +287,7 @@ class TestRevision(CheckoutCase):
     def test_a_git_install(self):
         sha = "1234567890" * 4
         direct = {
-            "url": "https://github.com/example/devops-nix",
+            "url": "https://github.com/example/nix-devops",
             "vcs_info": {"vcs": "git", "commit_id": sha},
             "subdirectory": "standards",
         }
@@ -302,7 +328,7 @@ class TestAllowSkew(CheckoutCase):
         self.synced()
         self.write(".github/workflows/release.yml", caller("e" * 40))
         lock = json.loads(self.read("flake.lock"))
-        lock["nodes"]["stub-nix"]["inputs"] = {"devops-nix": "pdn"}
+        lock["nodes"]["stub-nix"]["inputs"] = {"nix-devops": "pdn"}
         lock["nodes"]["pdn"] = {"locked": {"type": "github", "rev": "c" * 40}}
         self.write("flake.lock", json.dumps(lock))
         self.commit()

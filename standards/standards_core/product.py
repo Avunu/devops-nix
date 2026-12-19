@@ -278,8 +278,9 @@ class Engine:
     # read from the locked engine tree to decide a re-exec
     version_file: str = "version.txt"
     tool_python: str = "3.12"  # `uv tool run --python` for audit's pinned tool runs
-    # the engine's input that locks this core (§9.4)
-    base_input: str = "devops-nix"
+    # the engine's input that locks this core (§9.4). The default's older name,
+    # `devops-nix`, is still read from a lock that has it (flakelock.base_input).
+    base_input: str = "nix-devops"
     # The engine repository's rollout workflow, whose `env.BOT` names the bot its
     # rollout commits as (`repo rollout` by hand reads it); "" → only your own commits
     # count as the rollout's.

@@ -124,7 +124,7 @@ class TestDefaults(unittest.TestCase):
             KIT.identity.config_paths, ("pyproject.toml", "kit/pyproject.toml")
         )
         self.assertEqual(STUB.engine.version_file, "version.txt")
-        self.assertEqual(STUB.engine.base_input, "devops-nix")
+        self.assertEqual(STUB.engine.base_input, "nix-devops")
         self.assertEqual(STUB.rollout_inputs, ("stub-nix", "standards-profile"))
         self.assertEqual(STUB.ci.gates, ("pr-policy", "lint", "test"))
         self.assertEqual(STUB.ci.check_context.format(gate="lint"), "ci / lint")

@@ -1,8 +1,8 @@
-# devops-nix
+# nix-devops
 
 The shared Nix base behind Avunu's product flakes: [frappe-nix](https://github.com/Avunu/frappe-nix), [odoo-nix](https://github.com/Avunu/odoo-nix), [wordpress-nix](https://github.com/Avunu/wordpress-nix), [rakazo-nix](https://github.com/Avunu/rakazo-nix) and [samba-nix](https://github.com/Avunu/samba-nix). Each job they share is kept here as one tested copy, so the products stay consistent.
 
-**Documentation:** [docs.avunu.net/devops-nix/](https://docs.avunu.net/devops-nix/). The same pages are in [`docs/`](docs/README.md), so they also read on GitHub.
+**Documentation:** [docs.avunu.net/nix-devops/](https://docs.avunu.net/nix-devops/). The same pages are in [`docs/`](docs/README.md), so they also read on GitHub.
 
 This is for the maintainers of those products. If you deploy or develop with one of them, start with that product's documentation.
 
@@ -20,13 +20,13 @@ This is for the maintainers of those products. If you deploy or develop with one
 Take the `release` branch as a flake input. It moves only when a release is tagged, so a lock update never picks up an unreleased commit:
 
 ```nix
-devops-nix = {
-  url = "github:Avunu/devops-nix/release";
+nix-devops = {
+  url = "github:Avunu/nix-devops/release";
   inputs.nixpkgs.follows = "nixpkgs";
 };
 ```
 
-Then use its exports as `inputs.devops-nix.lib.<name>`, as listed in the [library reference](docs/library.md).
+Then use its exports as `inputs.nix-devops.lib.<name>`, as listed in the [library reference](docs/library.md).
 
 ## Where to read more
 
