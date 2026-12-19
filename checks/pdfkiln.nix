@@ -7,7 +7,7 @@ let
   inherit (pkgs) lib;
   checks = self.lib.checks.mk {
     inherit pkgs;
-    product = "devops-nix";
+    product = "nix-devops";
   };
   pdfkiln = self.packages.${pkgs.stdenv.hostPlatform.system}.pdfkiln;
 in

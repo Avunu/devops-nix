@@ -9,7 +9,7 @@ let
   inherit (self.lib) mailpit;
   checks = self.lib.checks.mk {
     inherit pkgs;
-    product = "devops-nix";
+    product = "nix-devops";
   };
   jq = lib.getExe pkgs.jq;
   pop3Auth = pkgs.writeText "pop3-auth" "dev:dev\n";

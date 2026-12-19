@@ -3,5 +3,5 @@
 self.lib.checks.nixLint {
   inherit pkgs;
   src = self;
-  product = "devops-nix";
+  product = "nix-devops";
 }

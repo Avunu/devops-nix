@@ -8,7 +8,7 @@ let
   inherit (self.lib) portLease;
   checks = self.lib.checks.mk {
     inherit pkgs;
-    product = "devops-nix";
+    product = "nix-devops";
   };
   jq = lib.getExe pkgs.jq;
   common = {

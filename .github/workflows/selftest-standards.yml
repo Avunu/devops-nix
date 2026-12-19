@@ -253,7 +253,7 @@ jobs:
           persist-credentials: false
 
       # odoo-nix v2.8.1's merge commit: its py/odoo_nix_tools/uv.lock takes standards-core
-      # from python-devops-nix by git, so both the hashed and the git paths run.
+      # from nix-devops by git, so both the hashed and the git paths run.
       # 929e392 is the head of odoo-nix#169, closed without merging: git fetch serves it
       # (refs/pull/169/head), but it is not on odoo-nix's main.
       - name: Checkouts that lock odoo-nix, from Avunu, from elsewhere, and off main
@@ -283,7 +283,7 @@ jobs:
           hardened: "true"
           source: Avunu/odoo-nix
           project: py/odoo_nix_tools
-          git-sources: Avunu/python-devops-nix
+          git-sources: Avunu/nix-devops
           working-directory: ${{ runner.temp }}/lock-Avunu
 
       - name: The hash-locked tools
@@ -320,7 +320,7 @@ jobs:
           hardened: "true"
           source: Avunu/odoo-nix
           project: py/odoo_nix_tools
-          git-sources: Avunu/python-devops-nix
+          git-sources: Avunu/nix-devops
           working-directory: ${{ runner.temp }}/lock-someone-else
 
       - name: A lock from another repository is refused
@@ -340,7 +340,7 @@ jobs:
           hardened: "true"
           source: Avunu/odoo-nix
           project: py/odoo_nix_tools
-          git-sources: Avunu/python-devops-nix
+          git-sources: Avunu/nix-devops
           working-directory: ${{ runner.temp }}/lock-unmerged
 
       - name: A commit that is not on the source's default branch is refused
@@ -363,7 +363,7 @@ jobs:
           hardened: "true"
           source: Avunu/odoo-nix
           project: py/odoo_nix_tools
-          git-sources: Avunu/python-devops-nix
+          git-sources: Avunu/nix-devops
           working-directory: ${{ runner.temp }}/lock-Avunu
 
       - name: GH_HOST in the job's environment is refused
@@ -396,7 +396,7 @@ jobs:
           hardened: "true"
           source: Avunu/odoo-nix
           project: py/odoo_nix_tools
-          git-sources: Avunu/python-devops-nix
+          git-sources: Avunu/nix-devops
           working-directory: ${{ runner.temp }}/lock-Avunu
 
       - name: A uv in the tool cache that is not the pinned binary is refused

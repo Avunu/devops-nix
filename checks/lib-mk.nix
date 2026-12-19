@@ -49,7 +49,7 @@ let
 
   mk = self.lib.checks.mk {
     inherit pkgs;
-    product = "devops-nix";
+    product = "nix-devops";
   };
 in
 mk.script "lib-mk" { } ''

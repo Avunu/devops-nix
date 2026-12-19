@@ -10,7 +10,7 @@ Three rows, each exit 3 (environment) and each skipped under ``<PREFIX>_ALLOW_SK
    (``<owner>/<name>/.github/workflows/<engine.caller_stem>.yml@<sha> # v<version>``) in
    the tracked workflows must name the locked revision and the running version. The
    owner and name are the locked engine node's (the engine repository, or a fork);
-3. the core: the devops-nix commit this copy of ``standards-core`` was built
+3. the core: the nix-devops commit this copy of ``standards-core`` was built
    from (``standards_core.revision()``) must be the one the locked engine locks as its
    ``engine.base_input``. A path or editable install has no revision, so the row is
    skipped there.
@@ -98,12 +98,13 @@ def core_problems(product: Product, plan: Plan) -> list[Item]:
     if not path.is_file():
         return []
     try:
-        locked = flakelock.base_rev(product, flakelock.load(path))
+        lock = flakelock.load(path)
     except EnvError:
         return []  # lock_problems reports an unreadable lock
+    locked = flakelock.base_rev(product, lock)
     if locked is None or locked == core_rev:
         return []
-    base = product.engine.base_input
+    base = flakelock.base_input(product, lock)
     return [
         _skew(
             "flake.lock",

@@ -5,19 +5,22 @@
 #       buildPythonPackage over standards/ (minus its tests). With `rev`, the
 #       commit it was built from is written to standards_core/_source.json,
 #       which standards_core.revision() reads for the version-skew row; a
-#       product passes rev = inputs.devops-nix.rev.
+#       product passes rev = inputs.nix-devops.rev.
 #   conformance { pkgs, product, package, module }
 #       a check (named after `product`) that runs
 #       `python -m standards_core.testing.conformance <module>` with the
 #       product's Python `package` installed: module is the product object,
 #       "kit_nix_tools.product:PRODUCT". Any problem fails it.
-#   pins { pkgs, src, product, owner, input ? "devops-nix", pyprojects ? [ ] }
+#   pins { pkgs, src, product, owner, input ? "nix-devops", pyprojects ? [ ] }
 #       the product's `standards-core-pins` check: `src`'s flake.lock locks the root
 #       input `input` at the commit its tools' pyproject.toml names in
 #       `standards-core @ git+https://github.com/<owner>/<input>@<sha>#subdirectory=standards`
 #       (`py/**/pyproject.toml`, or the `pyprojects` globs) and that every
 #       `<owner>/<input>/...@<sha>` in its .github/** uses
-#       (python -m standards_core.testing.pins). Reachability needs the network, so the
+#       (python -m standards_core.testing.pins). The repository was `devops-nix`
+#       (and `python-devops-nix`) before `nix-devops`: those names are accepted for
+#       the root input, the URL and the `uses:` lines (when `input` is one of the
+#       three), until a later release drops them. Reachability needs the network, so the
 #       product's CI runs the module with --reachable instead.
 #   check { pkgs, interpreters ? <the presets' interpreters> }
 #       pytest standards/tests on every interpreter, with git and shellcheck (for
@@ -98,7 +101,7 @@ rec {
       src,
       product,
       owner,
-      input ? "devops-nix",
+      input ? "nix-devops",
       pyprojects ? [ ],
     }:
     let
@@ -132,7 +135,7 @@ rec {
     let
       checks = (import ./checks { inherit lib; }).mk {
         inherit pkgs;
-        product = "devops-nix";
+        product = "nix-devops";
       };
       run =
         attr:

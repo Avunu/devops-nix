@@ -34,7 +34,7 @@
 #     .overrideScope (lib.composeManyExtensions [
 #       pyproject-build-systems.overlays.default
 #       (workspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
-#       (devops-nix.lib.python.overrides { inherit pkgs; })
+#       (nix-devops.lib.python.overrides { inherit pkgs; })
 #       productOverrides    # mysqlclient, the framework's own build, ...
 #     ]);
 #

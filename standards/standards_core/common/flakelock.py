@@ -184,9 +184,29 @@ def engine_rev(product: Product, lock: dict) -> str | None:
     return _rev_at(lock, [product.engine.flake_input])
 
 
+# The names of the default ``base_input`` before it was renamed; an engine whose lock
+# still has one is read as if it had the new name. A later release drops them.
+LEGACY_BASE_INPUTS = ("devops-nix", "python-devops-nix")
+_DEFAULT_BASE_INPUT = "nix-devops"
+
+
+def base_input(product: Product, lock: dict) -> str:
+    """The name the engine's ``base_input`` has in ``lock``.
+
+    That is ``product.engine.base_input``, except that the default, ``nix-devops``, is
+    also found under its older names, which an engine that has not renamed it still uses."""
+    wanted = product.engine.base_input
+    engine = product.engine.flake_input
+    if wanted == _DEFAULT_BASE_INPUT and node_at(lock, [engine, wanted]) is None:
+        for legacy in LEGACY_BASE_INPUTS:
+            if node_at(lock, [engine, legacy]) is not None:
+                return legacy
+    return wanted
+
+
 def base_rev(product: Product, lock: dict) -> str | None:
     """The revision of the engine's ``base_input`` (the one that locks this core), or ``None``."""
-    return _rev_at(lock, [product.engine.flake_input, product.engine.base_input])
+    return _rev_at(lock, [product.engine.flake_input, base_input(product, lock)])
 
 
 def _field(name: str, locked: dict, key: str) -> str:

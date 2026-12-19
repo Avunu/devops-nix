@@ -9,7 +9,7 @@ let
   inherit (pkgs) lib;
   checks = self.lib.checks.mk {
     inherit pkgs;
-    product = "devops-nix";
+    product = "nix-devops";
   };
 
   # pyproject-nix's pypa, as far as this overlay uses it: a wheel's file name

@@ -8,7 +8,7 @@ let
   inherit (self.lib) ports;
   checks = self.lib.checks.mk {
     inherit pkgs;
-    product = "devops-nix";
+    product = "nix-devops";
   };
 
   frappeBases = {

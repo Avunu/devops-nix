@@ -7,7 +7,7 @@ let
   inherit (self.lib) mailpit;
   checks = self.lib.checks.mk {
     inherit pkgs;
-    product = "devops-nix";
+    product = "nix-devops";
   };
   bin = lib.getExe' pkgs.mailpit "mailpit";
   refused = value: !(builtins.tryEval (builtins.deepSeq value value)).success;

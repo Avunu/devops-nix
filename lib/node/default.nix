@@ -799,7 +799,7 @@ rec {
   check =
     {
       pkgs,
-      product ? "devops-nix",
+      product ? "nix-devops",
       name ? "node",
       interpreters ? pythonLib.defaultInterpreters,
       pnpm2nix,

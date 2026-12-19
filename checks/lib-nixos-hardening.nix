@@ -3,7 +3,7 @@
 let
   checks = self.lib.checks.mk {
     inherit pkgs;
-    product = "devops-nix";
+    product = "nix-devops";
   };
 in
 if pkgs.stdenv.hostPlatform.isLinux then
