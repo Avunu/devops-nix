@@ -1,6 +1,6 @@
 name: cache-populate
 
-# devops-nix's own cache (niks3, the `devops-nix` cache of the cluster's cache app): what
+# nix-devops's own cache (niks3, the `nix-devops` cache of the cluster's cache app): what
 # its consumers build on, pushed on every push to main and daily, so the cache's GC (a
 # retention in days) never drops what a project's shell or build still substitutes.
 #
@@ -53,7 +53,7 @@ jobs:
           URL: ${{ secrets.NIX_CACHE_URL }}
         run: |
           if [ -z "$URL" ]; then
-            echo "::error::NIX_CACHE_AUDIENCE is set and the NIX_CACHE_URL secret is not: set both (\`avc cache show devops-nix\` prints them)"
+            echo "::error::NIX_CACHE_AUDIENCE is set and the NIX_CACHE_URL secret is not: set both (\`avc cache show nix-devops\` prints them)"
             exit 1
           fi
 
