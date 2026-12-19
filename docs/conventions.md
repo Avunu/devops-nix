@@ -468,7 +468,7 @@ The pieces in the NixOS modules ([library](library.md#production)), adopted in f
     | --- | --- | --- |
     | A JIT (W+X memory) | `profiles = [ "jit" ]` | Node (frappe-nix's socketio); odoo-nix's Odoo units |
     | Headless Chromium | `profiles = [ "chromium" ]`: the JIT, `capset` (each child drops its capabilities, even under `--no-sandbox`), user namespaces, `AF_NETLINK` | frappe-nix's units that render PDFs, with `chromium.enable` |
-    | wkhtmltopdf | `profiles = [ "wkhtmltopdf" ]`: QtWebKit's JIT | frappe-nix's units that render PDFs, with `wkhtmltopdf.enable`; odoo-nix's Odoo units |
+    | wkhtmltopdf | `profiles = [ "wkhtmltopdf" ]`: the `chromium` profile plus `chroot` (pdfkiln keeps Chromium's sandbox on), as `pkgs.wkhtmltopdf` is pdfkiln | frappe-nix's units that render PDFs, with `wkhtmltopdf.enable`; odoo-nix's Odoo units |
     | Only unix sockets | `addressFamilies = [ "AF_UNIX" ]` | a unit that reaches its database over its socket alone |
     | Still runs as root | `capabilities = [ ... ]`, which also lets `@privileged` calls through the filter | none today: odoo-nix's `odoo-init` runs as the service user since odoo-nix#73 ([Production secrets](#production-secrets)) |
     | Anything else | `overrides = { <key> = <value>; }`, with a comment saying why | |
