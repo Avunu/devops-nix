@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.17.1](https://github.com/Avunu/devops-nix/compare/v1.17.0...v1.17.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **standards:** map pkgs.wkhtmltopdf to pdfkiln with an overlay ([#148](https://github.com/Avunu/devops-nix/issues/148)) ([1634796](https://github.com/Avunu/devops-nix/commit/16347963ac8ee52fdfaea4a728108545e47b0269))
+
 ## [1.17.0](https://github.com/Avunu/devops-nix/compare/v1.16.0...v1.17.0) (2026-12-18)
 
 
