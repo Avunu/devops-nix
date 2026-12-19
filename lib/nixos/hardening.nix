@@ -83,7 +83,7 @@ let
   # and with each other's: addressFamilies are added, the rest replace.
   profiles = {
     # A just-in-time compiler maps memory writable and then executable: V8
-    # (Node: frappe-nix's socketio), QtWebKit (wkhtmltopdf).
+    # (Node: frappe-nix's socketio).
     jit = {
       settings.MemoryDenyWriteExecute = false;
     };
@@ -104,8 +104,20 @@ let
       addressFamilies = [ "AF_NETLINK" ];
     };
 
-    # wkhtmltopdf (frappe-nix's wkhtmltopdf.enable): QtWebKit's JavaScript JIT.
-    wkhtmltopdf = profiles.jit;
+    # wkhtmltopdf (frappe-nix's wkhtmltopdf.enable), which is pdfkiln
+    # (packages/pdfkiln.nix), not nixpkgs' wkhtmltopdf. It drives Chromium with its
+    # sandbox on, and a caller cannot pass --kiln-no-sandbox through the
+    # products' PDF code. So this is the chromium profile, plus chroot(2):
+    # the sandbox's last step is a chroot to an empty directory, which is
+    # fatal when refused. (Chromium run with --no-sandbox skips it.)
+    wkhtmltopdf = profiles.chromium // {
+      settings = profiles.chromium.settings // {
+        SystemCallFilter = [
+          "@system-service"
+          "chroot"
+        ];
+      };
+    };
   };
 
   defaultAddressFamilies = [

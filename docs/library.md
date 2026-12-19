@@ -91,7 +91,7 @@ Conventions: [Development shell](conventions.md#development-shell), [The develop
 
 | Export | What it does |
 | --- | --- |
-| `lib.nixos.hardening { readWritePaths ? [ ], profiles ? [ ], addressFamilies ? …, capabilities ? [ ], overrides ? { } }` | A unit's systemd sandbox: `.baseline` plus named `.profiles` (`jit`, `chromium`, `wkhtmltopdf`), each value a `mkDefault`, and no `UMask`. `.defaultAddressFamilies` is the default list. |
+| `lib.nixos.hardening { readWritePaths ? [ ], profiles ? [ ], addressFamilies ? …, capabilities ? [ ], overrides ? { } }` | A unit's systemd sandbox: `.baseline` plus named `.profiles` (`jit`, `chromium`, and `wkhtmltopdf`, `chromium` plus `chroot`), each value a `mkDefault`, and no `UMask`. `.defaultAddressFamilies` is the default list. |
 | `lib.nixos.migrate.options { what, dumpTool, where }` | The `migrate.{enable,snapshot,rollbackOnFailure,snapshotRetention}` options. |
 | `lib.nixos.migrate.script { pkgs, label, target, cfg, migrate, snapshotDir, extension, dump, verify, restore, … }` | A migrate unit's command: check, a private snapshot and its verification, the migration, rollback and the product's failure step, then retention (python/migrate.py). `.verifiers.{mysqldump,pgRestoreList}` verify the dumps; `.module` and `.modules` are the Python for in-process use; `.check` is the tests. |
 | `lib.nixos.unixSocket { user, group, sockets }` | `{ assertions, tmpfiles, directories }` for sockets that each live in a directory of their own (`.assertion` for one path). |
