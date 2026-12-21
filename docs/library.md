@@ -141,6 +141,7 @@ Conventions: [Images](conventions.md#images).
 | Export | What it does |
 | --- | --- |
 | `packages.<system>.pdfkiln` | `@pdfkiln/pdfkiln` 1.3.0 from the npm registry, pinned by its hash and unpacked as published (`packages/pdfkiln.nix`): a drop-in replacement for wkhtmltopdf that renders with Chromium. Its commands are `wkhtmltopdf`, `wkhtmltoimage` and `pdfkiln`, each a wrapper that sets `PDFKILN_CHROMIUM`, which selects the browser, so pdfkiln never downloads one. The browser is nixpkgs' `chromium` on Linux and nixpkgs' `google-chrome` on darwin, through its `google-chrome-stable` wrapper. `google-chrome` is unfree and this flake's nixpkgs does not allow unfree packages, so the darwin output does not evaluate yet. |
+| `packages.<system>.niks3` | nixpkgs' niks3 with one patch (`packages/niks3/`): an upload that S3 closes with `400 RequestTimeout` is sent again, as the AWS SDKs do. OVH's object storage closes an upload whose connection moved no data for 60 s, and niks3 1.19 retries only 408 and 5xx, so one slow part failed a whole push. The build runs niks3's retry tests, the patch's among them. The `nix-cache` action pushes with it. |
 
 ## Repository
 
