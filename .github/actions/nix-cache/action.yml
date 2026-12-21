@@ -63,6 +63,13 @@ inputs:
       The OIDC token's audience, as the cache's push rule names it (`avc cache show`
       prints it). Required with `push`.
     default: ""
+  max-concurrent-uploads:
+    description: >-
+      How many store paths niks3 uploads at once, each a large one in up to four parts.
+      Kept low so every upload's connection keeps moving: OVH's object storage closes one
+      that moves no data for 60 s, which a self-hosted runner's uplink shared by niks3's
+      default of 30 can starve.
+    default: "6"
 
 runs:
   using: composite
@@ -92,6 +99,7 @@ runs:
         URL: ${{ inputs.url }}
         AUDIENCE: ${{ inputs.audience }}
         LIBRARY: ${{ github.action_path }}/../../..
+        MAX_CONCURRENT_UPLOADS: ${{ inputs.max-concurrent-uploads }}
       run: |
         set -euo pipefail
         [ -n "$URL" ] || { echo "::error::nix-cache: \`push\` needs \`url\`, the cache to push to"; exit 1; }
@@ -118,9 +126,15 @@ runs:
         SCRIPT
         chmod 0700 "$script"
 
-        # niks3 from the nixpkgs this library pins, so every project pushes with the same one; curl
-        # and jq for the token script too, which a self-hosted runner's PATH may lack.
-        mapfile -t tools < <(nix build --no-link --print-out-paths --inputs-from "$LIBRARY" nixpkgs#niks3 nixpkgs#curl.bin nixpkgs#jq.bin)
+        [[ "$MAX_CONCURRENT_UPLOADS" =~ ^[1-9][0-9]*$ ]] || {
+          echo "::error::nix-cache: \`max-concurrent-uploads\` is a positive number, not '$MAX_CONCURRENT_UPLOADS'"
+          exit 1
+        }
+
+        # niks3 is this library's (packages/niks3: nixpkgs' with a retry patch), so every
+        # project pushes with the same one; curl and jq for the token script too, from the
+        # nixpkgs it pins, which a self-hosted runner's PATH may lack.
+        mapfile -t tools < <(nix build --no-link --print-out-paths "$LIBRARY#niks3" --inputs-from "$LIBRARY" nixpkgs#curl.bin nixpkgs#jq.bin)
         for d in "${tools[@]}"; do PATH="$d/bin:$PATH"; done
         export PATH
         niks3=$(command -v niks3)
@@ -130,4 +144,5 @@ runs:
           exit 0
         fi
         echo "nix-cache: pushing the closures of ${#paths[@]} paths"
-        "$niks3" push --server-url "$url" --auth-token-script "$script" "${paths[@]}"
+        "$niks3" push --server-url "$url" --auth-token-script "$script" \
+          --max-concurrent-uploads "$MAX_CONCURRENT_UPLOADS" "${paths[@]}"

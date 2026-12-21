@@ -79,7 +79,8 @@ jobs:
       - name: The niks3 client the push uses
         run: |
           set -euo pipefail
-          niks3=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#niks3)/bin/niks3
+          niks3=$(nix build --no-link --print-out-paths .#niks3)/bin/niks3
+          "$niks3" push --help 2>&1 | grep -q -- --max-concurrent-uploads
           "$niks3" push --help 2>&1 | grep -q -- --auth-token-script
       - name: A push without a token says what the job lacks
         id: refused
