@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.20.0](https://github.com/Avunu/nix-devops/compare/v1.19.0...v1.20.0) (2026-12-21)
+
+
+### Features
+
+* **ci:** add a checkout-submodules action that marks the tree dirty for Nix ([#122](https://github.com/Avunu/nix-devops/issues/122)) ([d58b552](https://github.com/Avunu/nix-devops/commit/d58b55254efcd67e132fc2cb42488d184f2c8aaa))
+
+
+### Bug Fixes
+
+* **ci:** retry S3 upload timeouts and push six uploads at a time ([#156](https://github.com/Avunu/nix-devops/issues/156)) ([eb4055d](https://github.com/Avunu/nix-devops/commit/eb4055d5211f3f6e55c4ecca3bb6b457af4e4a65))
+
 ## [1.19.0](https://github.com/Avunu/nix-devops/compare/v1.18.0...v1.19.0) (2026-12-21)
 
 
