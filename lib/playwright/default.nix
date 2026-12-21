@@ -237,6 +237,21 @@ let
       cfg = config.services.e2e;
       stateDir = name: "/var/lib/e2e/${name}";
 
+      # The run's <name>.prom into metricsDir, as a temporary file then a rename
+      # so the collector never reads half of one. Nothing to copy (a run that
+      # never reported) leaves the last one, whose timestamp then ages.
+      publishMetrics =
+        name: suite:
+        pkgs.writeShellScript "e2e-${name}-metrics" ''
+          set -eu
+          src=${stateDir name}/metrics/${name}.prom
+          [ -f "$src" ] || exit 0
+          ${pkgs.coreutils}/bin/mkdir -p ${lib.escapeShellArg suite.metricsDir}
+          dst=${lib.escapeShellArg suite.metricsDir}/${name}.prom
+          ${pkgs.coreutils}/bin/install -m 0644 "$src" "$dst.tmp"
+          ${pkgs.coreutils}/bin/mv -f "$dst.tmp" "$dst"
+        '';
+
       run =
         name: suite:
         pkgs.writeShellApplication {
@@ -328,7 +343,12 @@ let
               type = lib.types.nullOr lib.types.str;
               default = null;
               example = "/var/lib/prometheus-node-exporter-text";
-              description = "Where the run writes <name>.prom for node_exporter's textfile collector (E2E_METRICS_DIR).";
+              description = ''
+                Where <name>.prom goes for node_exporter's textfile collector. The run
+                writes it in its own state directory; root copies it here after each
+                run (ExecStopPost=+), so the directory may be shared and is never
+                handed to the e2e user.
+              '';
             };
             retentionDays = lib.mkOption {
               type = lib.types.ints.positive;
@@ -381,7 +401,7 @@ let
               "d ${stateDir name} 0750 e2e e2e -"
               "d ${stateDir name}/runs 0750 e2e e2e -"
             ]
-            ++ lib.optional (suite.metricsDir != null) "d ${suite.metricsDir} 0755 e2e e2e -"
+            ++ lib.optional (suite.metricsDir != null) "d ${stateDir name}/metrics 0750 e2e e2e -"
           ) cfg.suites
         );
 
@@ -399,7 +419,7 @@ let
               E2E_BLOCK = lib.concatStringsSep " " suite.block;
             }
             // lib.optionalAttrs (suite.grep != null) { E2E_GREP = suite.grep; }
-            // lib.optionalAttrs (suite.metricsDir != null) { E2E_METRICS_DIR = suite.metricsDir; }
+            // lib.optionalAttrs (suite.metricsDir != null) { E2E_METRICS_DIR = "${stateDir name}/metrics"; }
             // suite.environment;
             serviceConfig = {
               Type = "oneshot";
@@ -408,13 +428,16 @@ let
               ExecStart = lib.getExe (run name suite);
               TimeoutStartSec = suite.timeout;
               EnvironmentFile = lib.mkIf (suite.environmentFile != null) suite.environmentFile;
+              # As root, outside the sandbox ("+"): the metrics into a directory
+              # the e2e user cannot write, whatever the run's outcome.
+              ExecStopPost = lib.mkIf (suite.metricsDir != null) "+${publishMetrics name suite}";
               # Chromium's renderers are the memory; a run is not the
               # application, so it gives way first.
               OOMScoreAdjust = 500;
               Nice = 10;
             }
             // hardening {
-              readWritePaths = [ (stateDir name) ] ++ lib.optional (suite.metricsDir != null) suite.metricsDir;
+              readWritePaths = [ (stateDir name) ];
               profiles = [ "chromium" ];
             };
           }

@@ -104,6 +104,9 @@ in
         print(prom)
         assert 'e2e_last_run_success{suite="site"} 1' in prom, prom
         assert 'e2e_tests{suite="site",project="chromium",result="passed"} 3' in prom, prom
+        # Root copies it there: the shared directory is never the e2e user's.
+        machine.succeed("stat -c '%U %a' ${metrics} | grep -x 'root 755'")
+        machine.succeed("stat -c '%U %a' ${metrics}/site.prom | grep -x 'root 644'")
         assert 'e2e_tests{suite="site",project="setup",result="passed"} 1' in prom, prom
         summary = json.loads(machine.succeed("cat /var/lib/e2e/site/runs/latest/summary.json"))
         assert summary["totals"]["failed"] == 0, summary
