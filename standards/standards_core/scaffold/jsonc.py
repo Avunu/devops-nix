@@ -784,7 +784,8 @@ class JsoncMergeHandler(BaseHandler):
                 gone.append(f"{_show(key_path)}: goes with {module}")
             elif warn:
                 plan.notices.append(
-                    f"{path} {_show(key_path)} is the checkout's now that {module} is"
+                    f"{path} {_show(key_path)} is the {plan.product.identity.noun}'s"
+                    f" now that {module} is"
                     " off (it differs from what sync wrote)"
                 )
         for u in spec.union:

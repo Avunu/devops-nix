@@ -8,15 +8,16 @@ description: >-
 # checkout with the whole history (`fetch-depth: 0`): the policy walks base..head. The
 # product's `committed` must be on PATH or in its tools project (hooks.committed_argv).
 #
-#   - uses: <owner>/devops-nix/.github/actions/standards-pr-policy@<sha> # vX.Y.Z
+#   - uses: <owner>/nix-devops/.github/actions/standards-pr-policy@<sha> # vX.Y.Z
 #     with:
 #       cli: kit-nix
 #       integration: develop
 #
 # On `pull_request` the event names the pull request; on `workflow_dispatch` the policy
 # looks it up by the run's branch. The token reads the pull request (`pull-requests:
-# read`). `major-free` is an engine repository's own policy: no table, no version
-# scheme, and a major only through a `Release-As: <N>.0.0` footer.
+# read`). `major-free` is an engine repository's own policy: no table and no version
+# scheme. It no longer refuses `!` or BREAKING CHANGE: on the one rolling release
+# channel, `feat!` is how an engine ships a major (standards/DESIGN.md §16.D).
 
 inputs:
   cli:

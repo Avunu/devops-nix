@@ -6,7 +6,7 @@ from importlib import metadata
 from importlib.resources import files
 
 # x-release-please-start-version
-__version__ = "1.12.0"
+__version__ = "1.18.0"
 # x-release-please-end
 
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -17,7 +17,7 @@ def _sha(value: object) -> str | None:
 
 
 def revision() -> str | None:
-    """The devops-nix commit this copy of the core was built from, or ``None``.
+    """The nix-devops commit this copy of the core was built from, or ``None``.
 
     A ``git+https://…@<sha>`` install records the commit in ``direct_url.json``; the Nix
     build writes ``_source.json`` beside this file. A path or editable install has

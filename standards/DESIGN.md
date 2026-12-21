@@ -6,7 +6,7 @@ against frappe-nix-tools 2.2.1 (`py/frappe_nix_tools/frappe_nix_tools/`, read on
 
 Revised the same day after an independent review: §13 lists each critique item and where it was resolved.
 
-`standards-core` (import `standards_core`) is a pip-installable distribution at `devops-nix/standards/`.
+`standards-core` (import `standards_core`) is a pip-installable distribution at `nix-devops/standards/`.
 It is a generalised **copy** of frappe-nix's app-standards engine. Every Frappe concern sits behind a `Product`
 object (§3). odoo-nix is the first product. frappe-nix moves onto the core later, in a separate coordinated
 phase. Nothing in frappe-nix changes in this round.
@@ -59,7 +59,7 @@ Terms used below:
   be byte-identical on it: every Frappe string becomes a product value with the same text (§2, "Frappe value").
   That includes what the S0 harness compares: report JSON, header lines, `profile show`, first-opt-in text and
   `--help` (§6.1). The frappe parity harness (§11.3) checks this from v1 on, outside `standards/`.
-- No reusable workflows in devops-nix. Only composite actions; the job graph stays in each product (A5).
+- No reusable workflows in nix-devops. Only composite actions; the job graph stays in each product (A5).
 - No tags or GitHub releases for the develop+series flow (B3 "Deferred").
 - No Nix evaluation inside `--check` (unchanged: `--check` runs no `nix`, `uv`, `npm` or `yarn`).
 
@@ -140,6 +140,8 @@ entry.
 | `nixattrs.py` | **new**, from engine's `_FLAKE_*` regexes, `flake_input_urls`, `flake_input_specs`, `input_spec`, `locked_spec`, `strip_nix_comments` | `input_spec`, `locked_spec`, `strip_nix_comments` unchanged | an indentation-inferring attrset scanner over a Nix lexer (§5.6.2). `flake_input_specs(text)` is reimplemented on it with frappe's input rule plus `self` excluded (§5.6.4), and gives identical results on frappe's 2/4/6-space flakes |
 | `jsonc.py` | **new** | — | the JSONC CST editor (§5.5) |
 | `blocks.py` | **new** (frappe's `blocks.py` stays Frappe) | — | anchored sentinel blocks (§5.6) |
+| `claude_code.py` | **new**, from frappe-nix#369's `scaffold/claude_code.py` | `merge`, `group`, the hook command | the `claude-code` optional core module (§4.2, §16.C): `ClaudeSettingsHandler` (`claude-settings`), the live condition and the `claude_code` context value |
+| `optional.py` | **new** | — | the optional core modules' handlers and context values, added only for a product that opts in (§4.2) |
 | `handlers.py` | **new**, from engine `_entry_item`, `_retract`, `_absent`, `_whole`, `_seed_text`, `_validate_seed`, `blame_problems`, `_first_opt_in` | the behaviour of each strategy branch | the `Handler` protocol, the base classes per strategy and the registry (§5.1). **Resolves the blockers** engine → `listing.baseline`/`readme`, `package_json`, `tomlmerge` |
 | `engine.py` | frappe `scaffold/engine.py` | `Item`, `Plan`, `inside`, `unmanaged_dir`, `read`, `profile_locked`, `resolve` (bootstrap/provisional), `_in_repo_dir`, `_committed_profile`, `_profile_at`, `_has_github_dir`, `_committed_doc`, `previous`, `history`, `profile_templates`, `check_overrides`, `check_uses`, `_retired`, `_rule_applies`, `_requirement_names`, `_missing_deps`, `_was_on`, `_on_at_head`, `entries_for`, `stale_inputs`, `lock_problems`, `untracked_locks`, `untracked_lock_problems` | `build(product, root, *, only, options, phases, profile_dir, standards, engine_lock, args)`. `new_config` → `hooks.new_target_table`. `with_integration_branch` uses `hooks.integration_default`. `hooks.checks(plan)` items are added to the plan's items in `build`, so `--check` and phase B's final report both see them (§6.3). `check_excludes`/`check_preset` → `hooks.preflight`. `check_frappe_nix_url` → core `check_engine_url` (keyed on `engine.url_key` and module `ci`). `dependabot_ignore_notices` → `hooks.notices`. `GITHUB_MARKS` → `product.paths.github_marks`. `UNMANAGED_DIRS` → `{".git"} \| product.paths.never_write`. `LOCK_PATHS` → `("flake.lock", *product.pins.lock_paths)`. `MANAGED_INPUTS` → `product.pins.managed_inputs(ctx)`. `APP_TEMPLATE`/`legacy_app_files` → `product.first_opt_in` (§5.9). `locked_frappe_nix` → `locked_engine(product, root)`. `flake_facts`/`_sibling_entry`/`load_package`/`effective_version`/`_spa_config`/`_yarn_lock_missing`/`_js_oxc`/`uv_floors`/`check_excludes`/`check_preset` are Frappe-only. **Resolves the blockers** engine → `listing`, `tomlmerge`, `package_json`, `context`, `discover`, `hooks`, `known_apps` |
 | `bootstrap.py` | frappe `scaffold/bootstrap.py` | `Runner`, `report_result`, `handover` (result-file protocol), `lock_reasons`, `phase_a_lock`, `release_branch_exists`, `release_branch_rev`, `require_release_branch`, `maybe_reexec`, `ensure_tools` | env names → `<PREFIX>_SYNC_RESULT`, `<PREFIX>_SYNC_LOCK_CHANGED`, `<PREFIX>_SYNC_REEXEC`, `<PREFIX>_SYNC_REENTERED`, `<PREFIX>_URL_OVERRIDE`, `<PREFIX>_ALLOW_SKEW`, `<PREFIX>_CI`, `<PREFIX>_LOCKED_REV`. `FRAPPE_NIX_REPO` → `https://github.com/{engine.repo}`. The re-exec argv → `sync.reexec_argv`; the re-entry argv → `sync.reentry_argv`; `uv`/`yarn` → `sync.required_tools`; the pre-re-entry relock → `sync.before_reentry`. `NODE_LOCKS`/`seed_node_locks` → Frappe's `sync.phase_b_after`. `version.txt` → `engine.version_file` |
@@ -150,12 +152,13 @@ entry.
 |---|---|---|---|
 | `__init__.py` | frappe `ci/__init__.py` | `output`, `notice`, `error` | `LABELS` → `product.ci.labels` |
 | `verdict.py` | frappe `ci/verdict.py` | `AUTO/REVIEW/RELOCK/CLOSE`, `POLICIES`, `names`, `_matches`, `_minor_or_patch`, `nix_verdict` | `_table` → a first-match evaluator over `product.ci.decision_table` (§8.3). `TEST_UTILS`, `PILOT_PATTERNS` and `frappe_nix_repo` become rule data or parameters |
-| `automerge.py` | frappe `ci/automerge.py` | `ensure_label`, `label`, `auto_merge_enabled`, `enable`, `close`, `apply` | `DOCTOR` names `f"{cli} repo doctor"`; `close`'s text names `rollout_inputs` and `f"{cli} repo rollout"` |
+| `automerge.py` | frappe `ci/automerge.py` | `ensure_label`, `disarm`, `label`, `auto_merge_enabled`, `hold`, `enable`, `close`, `close_pins`, `apply` | `DOCTOR` names `f"{cli} repo doctor"`; `close`'s text names `rollout_inputs` and `f"{cli} repo rollout"`; `close_pins`'s names `engine.flake_input` (§16.A) |
 | `relock.py` | frappe `ci/relock.py` | `_lock_doc`, `input_node`, `moved_inputs`, `merge_base`, `lock_at`, `workflow_paths`, `make_patch`, `changed`, `WORKFLOW` | `ROLLOUT_INPUTS` → `product.rollout_inputs` = `(engine.flake_input, "standards-profile")` |
 | `release.py` | frappe `ci/release.py` | `release_branches`, `_has_check`, `_workflow_exists`, `ensure_ci`, `_pr_list`, `dispatch_ci`, `sweep`, `BOTS`, `FastForward.peeled/_write/run` and its 403 text | `CI_CONTEXTS` → `product.ci.contexts`. `version_scheme`/`frappe_major` → `scheme: VersionScheme` + `cfg` (`tag_problem`). `tag` becomes optional: with no tag, the guard is "the branch equals `sha`". `pilot_assets` → `dispatch_after: tuple[str, ...]`. New: `wait_checks` (§8.2) |
 | `conventional.py` | **new** | — | conventional-commit parsing and bump levels (§8.2) |
 | `bump.py` | **new** | — | the develop+series post-merge bump (§8.2) |
 | `branches.py` | frappe `ci/branches.py` | all (`is_bot_pr`, `behind_by`, `Updater`) | `BOT_BRANCHES = "standards/"` stays: it is the core's rollout branch prefix |
+| `rolloutpatch.py` | frappe `ci/rolloutpatch.py` | `header_problems`, `path_problem`, `parse_raw`, `entry_problem`, `_canonical`, `_reachable`, `_ref_at`, the decision words, `code_span`, `CONTRACT` (§16.B) | the engine node, repository and branch come from `engine`; the frozen-release move → `ci.rollout_original_move`; the uv, yarn and stamp rules → `ci.rollout_lock_paths` + `ci.rollout_lock_rules`; the `.gitignore`/`__init__` block pair → `ci.rollout_block_markers` and the core's sentinel markers |
 | `drift.py` | frappe `ci/drift.py` | `ls_remote`, `profile_remote`, `_issues`, `keep_issue`, `_version`, `run` | the title `f"{engine.flake_input} v{X} available"`; the commands name `cli`; `defaults.head_version` reads `engine.caller_stem` |
 
 ### 2.5 `standards_core/commands/`
@@ -166,7 +169,7 @@ entry.
 | `config.py` | frappe `commands/config.py` | copied. `--github-output modules` is unchanged |
 | `profile.py` | frappe `commands/profile.py` | `show`/`--explain`/`list` copied (stage 2). `validate` (stage 3, since it calls `engine.build` and `render`) uses `product.fixtures` and `hooks.write_fixture` (**resolves the blocker** profile → `fixtures`, `_throwaway`'s hard-coded `hooks.py`). The frappe `pilot-assets` skip becomes `Fixture.requires` |
 | `paths.py` | frappe `commands/paths.py` | `data-path` prints the first root that has the file. `pin-path` is copied |
-| `policy.py` | frappe `commands/policy.py` | `Rules.major` → `Rules.scheme` + `cfg` + `facts`. The `compat` lazy import → `hooks.pr_checks(PrContext)` (**resolves the blocker** policy → `compat`). `--major-free` is kept (an engine repository's own rules); its reason text is `f"a {identity.name} major is made only with a \`Release-As: <N>.0.0\` footer"`, which is frappe's text for `name = "frappe-nix"`. `committed_cmd` → `hooks.committed_argv(root)` (default: frappe's rule, the tools project when `tools/pyproject.toml` exists, else `committed` on PATH) |
+| `policy.py` | frappe `commands/policy.py` | `Rules.major` → `Rules.scheme` + `cfg` + `facts`. The `compat` lazy import → `hooks.pr_checks(PrContext)` (**resolves the blocker** policy → `compat`). `--major-free` is kept (an engine repository's own rules). It refused `!` and `BREAKING CHANGE` with frappe's text, `f"a {identity.name} major is made only with a \`Release-As: <N>.0.0\` footer"`; since §16.D it refuses neither, and `Rules.no_bang` is gone. `committed_cmd` → `hooks.committed_argv(root)` (default: frappe's rule, the tools project when `tools/pyproject.toml` exists, else `committed` on PATH) |
 | `ci.py` | frappe `commands/ci.py` | the same steps, plus `bump`; `fast-forward` gains `--wait-checks`, and `--tag` becomes optional. `appgates.load` → `repoconfig.load(product, …)`. `--frappe-nix-repo` → `--engine-repo`; `--docs-patterns` → `--param KEY=JSON` (repeatable); `--frappe-major N` → `--set KEY=JSON` (a cfg override for the step); `--version-scheme` choices = `"semver"` + `product.version_schemes`. frappe's reusable workflows keep working through `ci.arg_aliases` (§3.1, §8.1): Frappe value `{"--frappe-nix-repo": "--engine-repo", "--docs-patterns": "--param docs-patterns", "--frappe-major": "--set frappe-major"}` |
 | `sync.py` | frappe `commands/sync.py` | §6.3. `_passthrough` → `sync.passthrough`. `--frappe-version`, `--site` and `--init-listing` move to `sync.add_arguments`, which is called at each core flag's slot so a product flag keeps its frappe position (§6.2). `_create_table` uses `pyproject.add_table`. `_repo_settings` keys on `releases` and `dependabot` (core modules). Formatting → `sync.post_write`. Node-lock seeds and relock → `sync.phase_b_after` |
 | `repo/__init__.py` | frappe `commands/repo/__init__.py` | adds `targets` |
@@ -174,7 +177,7 @@ entry.
 | `repo/apply.py` | frappe `commands/repo/apply.py` | `SELF_REPO` → `product.self_repo`; `documentation_url` → `hooks.documentation_url`. The `BYPASS_FALLBACKS` text names `release_pattern` |
 | `repo/audit.py` | frappe `commands/repo/audit.py` | core rows A1, A2, A3, A4, A5, A9, A10, A11 are generic (§7.4). The product's `audit_rows` add to or replace them. `run_tool` uses `<PREFIX>_ALLOW_SKEW` and `engine.tool_python`; `tool_spec` → `hooks.tool_spec`; `<PREFIX>_ISSUE_TOKEN` |
 | `repo/doctor.py` | frappe `commands/repo/doctor.py` | core rows for releases, dependabot auto-merge, labels and the private profile fetch token. `hooks.doctor_rows` appends the rest (listing/registry rows are Frappe's) |
-| `repo/rollout.py` | frappe `commands/repo/rollout.py` | `nix flake update <engine.flake_input>`; the commit subject `f"chore(deps): {engine.flake_input} {to}"`; branches `standards/{engine.flake_input}-{to}`; `.#<engine.init_app> -- --sync`; `set_profile_ref` edits `[tool.<table>] profile`. The relock step comes from `sync.rollout_steps` (Frappe value `[["nix","run","--no-pure-eval",".#relock"]]`; a product whose new engine release can change the checkout's install set sets the same step) |
+| `repo/rollout.py` | frappe `commands/repo/rollout.py` | `nix flake update <engine.flake_input>`; the commit subject `f"chore(deps): {engine.flake_input} {to}"`; the one branch `standards/{engine.flake_input}` (`rolloutpatch.branch`, §16.B G10); the rollout bot from `engine.rollout_workflow`'s `env.BOT` (frappe's `ROLLOUT_WORKFLOW`); `leave_frozen_release` → `sync.rollout_prepare`; `.#<engine.init_app> -- --sync`; `set_profile_ref` edits `[tool.<table>] profile`. The relock step comes from `sync.rollout_steps` (Frappe value `[["nix","run","--no-pure-eval",".#relock"]]`; a product whose new engine release can change the checkout's install set sets the same step) |
 
 ### 2.6 `standards_core/testing/`, `data/`
 
@@ -186,6 +189,7 @@ entry.
 | `data/schema/core.schema.json` | the core `$defs` (§4.1) |
 | `data/schema/github-ruleset.schema.json` | copied from frappe; its `$comment` is reworded without the product name ("the fields and rule types the core's repo-policy rulesets use") |
 | `data/repo-policy/repo-settings.json`, `rulesets/{integration,integration-provisional,release-branch,tags}.json` | copied from frappe. `release-branch.json` uses `{release_label}`/`{release_pattern}`. `integration.json` has `"bypass_actors": "{integration_bypass}"` (§7.3; `[]` unless the flow is `post-merge-bump`, so frappe's rendering is unchanged). The `screenshots` label moves out of the core settings and becomes a Frappe override |
+| `data/manifest.d/claude-code.json`, `data/templates/claude-code/prek-pre-commit.sh` | the optional core module `claude-code`'s fragment and hook script (§4.2, §16.C), read only for a product that opts in |
 | `data/README.md` | the data table |
 
 ---
@@ -243,7 +247,7 @@ def default_committed_argv(root: Path) -> list[str]:
 
 
 FIRST_OPT_IN_MESSAGE = (
-    "{path} is the checkout's own and differs from what {name} writes: sync would replace it"
+    "{path} is the {noun}'s own and differs from what {name} writes: sync would replace it"
     " with the managed file. {hint} then pass --force to replace it. The replacement:\n{diff}"
 )
 
@@ -267,6 +271,7 @@ class Identity:
     config_paths: tuple[str, ...] = ()  # every file the table may live in; () → (config_file,) (§15.CR1)
     config_required: bool = True  # False: a missing config file reads as {} (not opted in; --standards creates it)
     description: str = ""  # argparse description; "" → f"{name} standards tools. See {docs_url}."
+    noun: str = "checkout"  # what messages call one opted-in repository: "checkout", "app" (§16.E)
 
     @property
     def requires_key(self) -> str:  # "requires-kit-nix", the profile-only version range key
@@ -303,7 +308,8 @@ class Engine:
     init_app: str  # "kit-init": flake app run as `nix run --no-pure-eval .#<init_app> -- --sync`
     version_file: str = "version.txt"  # read from the locked engine tree to decide a re-exec
     tool_python: str = "3.12"  # `uv tool run --python` for audit's pinned tool runs
-    base_input: str = "devops-nix"  # the engine's input that locks this core (§9.4)
+    base_input: str = "nix-devops"  # the engine's input that locks this core (§9.4)
+    rollout_workflow: str = ""  # the engine's rollout workflow, whose env.BOT `repo rollout` reads; "" → none (§16.B)
 
 
 @dataclass(frozen=True)
@@ -325,6 +331,19 @@ class Paths:
 
 
 @dataclass(frozen=True)
+class Renamed:  # §16.D
+    old: str  # dotted key path, "checks.docs-url"
+    new: str  # dotted key path, "docs.url"
+    since: str  # "YYYY-MM-DD": the release that renamed it; the window starts here
+
+
+@dataclass(frozen=True)
+class Removed:  # §16.D
+    key: str  # dotted key path
+    message: str  # names the replacement: "renamed to docs.url on 2026-09-01"
+
+
+@dataclass(frozen=True)
 class Modules:
     names: tuple[str, ...]  # every module, in documentation order; must include CORE_MODULES (§4.2)
     needs: Mapping[str, tuple[str, ...]] = mapping_field()  # module → modules it needs on (exit 2 otherwise)
@@ -333,6 +352,10 @@ class Modules:
     app_only: tuple[str, ...] = ()  # top-level keys only the checkout's table sets, beyond the core's
     resolved_from_profile: tuple[str, ...] = ()  # org-only lists copied into cfg, beyond retire/extra-files
     required: str = "dev-shell"  # the module every opted-in checkout has on (enable = false is exit 2)
+    renamed: tuple[Renamed, ...] = ()  # keys of profiles and checkout tables renamed: alias with a warning (§16.D)
+    removed: tuple[Removed, ...] = ()  # keys refused with a message naming their replacement (§16.D)
+    deprecation_days: int = 90  # days a rename warns before conformance asks for it in `removed`
+    core_optional: tuple[str, ...] = ()  # optional core modules opted into (§4.2); each also in names
 
 
 @dataclass(frozen=True)
@@ -353,7 +376,7 @@ class FirstOptIn:
     path: str  # "flake.nix": an unmanaged file sync would replace
     hint: str  # where the checkout's own content goes instead (printed with the diff)
     legacy: Callable[[str, Checkout], list[str]] = lambda current, checkout: []  # texts replaced silently
-    message: str = FIRST_OPT_IN_MESSAGE  # format fields {path}, {name} (identity.name), {hint}, {diff}
+    message: str = FIRST_OPT_IN_MESSAGE  # format fields {path}, {name} (identity.name), {noun} (identity.noun), {hint}, {diff}
 
 
 @dataclass(frozen=True)
@@ -477,6 +500,9 @@ class SyncHooks:
         lambda plan, runner, args, changed, touched: []
     )
     rollout_steps: tuple[tuple[str, ...], ...] = ()  # argv run after `nix flake update` in repo rollout
+    # (root, rc, write) → what `repo rollout --to` edits in the clone before the nix commands (write=False: would
+    # edit), one line each for --dry-run (§16.B)
+    rollout_prepare: Callable[[Path, RepoConfig, bool], list[str]] = lambda root, rc, write: []
 
 
 @dataclass(frozen=True)
@@ -488,9 +514,15 @@ class CiConfig:
     decision_table: tuple[DecisionRule, ...] = ()  # §8.3
     ci_workflow: str = "ci.yml"  # audit A5's workflow; under post-merge-bump it must run on push (§11.4)
     nightly_workflow: str = ""  # audit A5's nightly; "" → none
-    arg_aliases: Mapping[str, str] = mapping_field()  # old `ci` flag → "--new-flag" or "--param <k>"/"--set <k>" (§8.1)
+    arg_aliases: Mapping[str, str] = mapping_field()  # old `ci` flag → "--new-flag", "--new-flag <value>" or "--param <k>"/"--set <k>" (§8.1)
+    extra_steps: tuple[CiStep, ...] = ()  # the product's own `ci` steps, placed among the core's (§6.1, §8.1); no shadowing
     relock_patch_paths: tuple[str, ...] = ()  # globs `ci apply-relock-patch` lets a relock patch touch (§8.1); () → none
     verify_relock: Callable[[Path, str, str], Verification] | None = None  # (root, base, head) → `ci verify-relock` (§8.1)
+    # release-driven rollout (§8.1 `verify-rollout-patch`, §16.B)
+    rollout_lock_paths: tuple[str, ...] = ()  # globs of the files besides flake.lock a rollout patch takes from the plan
+    rollout_lock_rules: Callable[[LockReview], Verification] | None = None  # judges them; set exactly with rollout_lock_paths
+    rollout_original_move: Callable[[Mapping[str, Any], Mapping[str, Any]], bool] = lambda base, new: False
+    rollout_block_markers: tuple[tuple[str, str], ...] = ()  # (begin, end) lines of a `blocks` file's managed spans
 
 
 # --- the product --------------------------------------------------------------------
@@ -541,11 +573,16 @@ class Product:
 
 Any violation raises `ValueError` naming the field.
 
-- `identity.name`, `identity.cli` and `identity.table` match `^[a-z][a-z0-9-]*$`.
+- `identity.name`, `identity.cli`, `identity.table` and `identity.noun` match `^[a-z][a-z0-9-]*$`.
 - `env_prefix` matches `^[A-Z][A-Z0-9_]*$`. `report_key` matches `^[a-z][a-z0-9_]*$`.
 - `modules.names` are unique and kebab-case.
 - `modules.needs`, `modules.github_only` and `modules.required` refer only to names in `modules.names`.
 - `modules.names` includes every core module (§4.2).
+- `modules.renamed` and `modules.removed` (§16.D) name dotted key paths; each `since` is `YYYY-MM-DD`; an old key is
+  listed once, is not its own new key, and is in one of the two; no rename's new key is another's old key;
+  `removed` messages are not empty; `deprecation_days` is positive.
+- `modules.core_optional` names each optional core module (`CORE_OPTIONAL_MODULES`) at most once, and each is
+  in `modules.names`. No `handlers` key shadows a handler of an opted-into optional module.
 - Every `version_schemes`, `branching` and `handlers` key is new: shadowing a core name is refused.
 - `markers.block_begin` and `markers.block_end` each contain `{name}` exactly once. So do `html_begin` and `html_end`.
 - `markers.block_begin != markers.block_end`.
@@ -555,11 +592,17 @@ Any violation raises `ValueError` naming the field.
 - `fixtures` is non-empty when `hooks.write_fixture` is set, and the other way round.
 - `data_root` is an existing directory.
 - `json_style.indent` is a tab or a run of spaces; `width` and `tab_width` are positive.
-- `ci.arg_aliases` keys start with `--`; values are `--<flag>`, `--param <key>` or `--set <key>`.
-- `first_opt_in` paths are unique, and each `message` formats with exactly the fields `path`, `name`, `hint`, `diff`.
+- `ci.arg_aliases` keys start with `--`; values are `--<flag>`, `--<flag> <value>` (a constant, §8.1),
+  `--param <key>` or `--set <key>`.
+- `ci.extra_steps` are `CiStep`s with kebab-case names, none of them a core step (`ci.CORE_STEPS`) or listed twice;
+  each `after` is `""`, a core step, or an extra step listed before it (§16.A G1).
+- `first_opt_in` paths are unique, and each `message` formats only the fields `path`, `name`, `noun`, `hint` and
+  `diff`, and `diff` at least.
 
 `build_parser` checks `help` keys against the registered commands and flags (an unknown key is `RuntimeError`),
-because the extra commands are only known there.
+because the extra commands are only known there. For the same reason a `ci.extra_steps` entry that does not add
+exactly its own step, and a constant alias value its target flag refuses, are `RuntimeError` when the `ci` parser
+is built; conformance (§11.4) builds it.
 
 ### 3.3 Hook contracts not covered by inline comments
 
@@ -641,6 +684,7 @@ keys, plus `template_globals`:
 | `first_commit_year` | `context.first_commit_year(root)` |
 | `unmanaged_dirs` | `list(paths.not_source)` |
 | `previous`, `history` | set by `engine.build` |
+| `claude_code` | set by `engine.build`, only for a product that opts into `claude-code` (§4.2, §16.C) |
 
 ---
 
@@ -724,9 +768,34 @@ message keyed on them, stay byte-identical. Conformance (§11.4) validates both 
 
 `product.modules.*` add to these sets and never remove from them.
 
+**Optional core modules.** A module the core ships whole (its manifest fragment, templates, schema, handlers
+and context value) but that no product has to take. `product.CORE_OPTIONAL_MODULES` maps each to the
+handlers it registers; today there is one:
+
+| Module | Parameters (default) | Files |
+|---|---|---|
+| `claude-code` | `enable` (false), `timeout` (600) | `.claude/hooks/prek-pre-commit.sh` (whole, executable), its hook group in `.claude/settings.json` (`claude-settings`); §16.C |
+
+A product opts in by listing the module in `Modules.names` (where it wants it in documentation order) and in
+`Modules.core_optional`, and by declaring it in its `modules.schema.json` like a core module (at least
+`enable`; conformance requires it). Only then:
+
+- `manifest.load` reads the core's `manifest.d/<module>.json` (for any other product the core's fragments
+  are skipped, so its paths are free). A product fragment of the same name is a `ManifestError`, and so is
+  a product entry at one of the module's paths (the duplicate-path rule): conformance reports both;
+- `render.environment` serves the core's `templates/<module>/` under the `<module>/` prefix, after the
+  product's own `templates/` (a product template of the same name replaces it, §4.6);
+- `compose` keeps `core.schema.json`'s `$defs/optional-modules/<module>` and merges it under the product's
+  as for a core module; for any other product the composed `core.schema.json` has no `optional-modules`;
+- `handlers.registry` adds the module's handlers, and `engine.build` adds its context value.
+
+A product's own module may have the same name as an optional core module it does not opt into: nothing of
+the core's is then loaded for it.
+
 ### 4.3 Manifest fragments
 
-These live at `data/manifest.d/*.json` in the product root. The core ships none. A fragment is
+These live at `data/manifest.d/*.json` in the product root. The core ships only the optional core modules'
+(`<module>.json`, read for a product that opts in, §4.2). A fragment is
 `{"$comment"?, "entries"?, "retire"?, "floors"?}`, and fragments are united in file-name order.
 
 **Entry keys.** Unknown keys are refused, as `ManifestError`:
@@ -748,6 +817,7 @@ These live at `data/manifest.d/*.json` in the product root. The core ships none.
 | `relock_when` | list of paths | **new**: phase B runs the lock command when one of these was written. Frappe value: `tools/uv.lock` → `["tools/pyproject.toml"]` |
 | `floors` | string | **new**: the floors kind a lock handler checks (Frappe value `"uv"`) |
 | `phase` | `a` \| `b` | `a` = written before `nix flake lock` |
+| `executable` | bool | **new** (§16.C), `whole` only: sync sets the file's executable bits wherever it has read bits, and `--check` reports a copy without the owner's bit as drift (§5.2) |
 | `block` | name `^[a-z0-9][a-z0-9-]*$` | **new**, `sentinel` only |
 | `seed_template` | string | **new**, `sentinel` only: rendered when the file is missing; it must contain the anchor (for `nix-attrset`, the attrset path). Without it a missing file is exit 2 (§5.6.2) |
 | `anchor` | `eof` \| `nix-attrset <path>` \| `toml-array <table.key>` | **new**, `sentinel` only (§5.6) |
@@ -776,13 +846,30 @@ The product root holds `profiles/minimal.toml` and `profiles/recommended@<minor>
 released (S42). Plain `recommended` means the newest snapshot. `builtin_names`, `builtin_name`, `builtin_profile`
 and `is_builtin` are copied, reading through the roots.
 
+**One rolling channel** (§16.D). A checkout or an org profile's `extends` names `minimal` or a family's plain name
+(`config.listed_names`); `profile list` shows those. The snapshot files stay as data: the newest is what the family
+means, and the older ones are what the changed-defaults warning and a named snapshot's warning compare against
+(`config.load_builtin(product, stem)` reads one file as shipped, with the deprecation table applied quietly). A
+named snapshot (`recommended@1.0`) resolves to its family's newest snapshot (`builtin_name`), with a warning listing
+each default that differs and the line that keeps the old value (`config.snapshot_lines`); when the product no
+longer ships that file, the warning says so and lists nothing. The `extends` pattern admits any
+`<family>@<major>.<minor>`, shipped or not. **Retiring a snapshot:** a product deletes the file. A name that still
+says it keeps resolving, with the warning alone, and the changed-defaults warning stays silent for a checkout whose
+`HEAD` ran a version older than the oldest snapshot left. A product keeps a snapshot while its fleet may still be
+on a release that resolved to it (in practice: for one deprecation window after the next snapshot ships).
+
+The changed-defaults warning (`scaffold/defaults.warn_changed`) follows the family a checkout names directly or
+through its org profile's `extends` (`Resolved.builtin_ref`). It prints each default that changed since the
+snapshot `HEAD`'s version resolved to, leaving out keys the org profile or the table sets, and then the line that
+keeps each old value (`key = <old>`); it no longer suggests pinning a snapshot.
+
 **Deployment projects** (new). A product whose targets include deployment projects (a site, or another repository
 that is deployed rather than released) also ships `profiles/deployment@<minor>.toml`, a second snapshot family:
 plain `deployment` means its newest snapshot, as `recommended` does its own, and the changed-defaults warning
 follows it the same way. A deployment project has no release flow: no release tool (release-please), no tags and
 no release branch. Conformance refuses a `deployment@*` that turns `releases` on, and resolution refuses a
 checkout (or an org profile) built on one that turns it on. `config.FAMILIES` is `("recommended", "deployment")`;
-`builtin_names` lists `minimal`, then each family's snapshots, oldest first; `config.families(product)` is the
+`builtin_names` lists `minimal`, then each family's snapshot files, oldest first; `config.families(product)` is the
 plain names the product has (`recommended`, and `deployment` when it ships a snapshot), which `extends`, the
 checkout's `profile` pattern (`profile-ref`, composed per product) and the error texts list. A product that ships no `deployment@*` sees no change.
 
@@ -790,8 +877,10 @@ Merge order, unchanged from frappe §8.4:
 
 1. built-in (`profile` itself, or the org profile's `extends`) ← org (locked `standards-profile`, or `./<dir>`) ←
    app table;
-2. each layer is validated on its own: profile-only keys are refused in the app, and app-only keys and
-   `x-app-only` parameters are refused in a profile;
+2. the deprecation table (§16.D, `config.migrate`) is applied to the org profile and the app table: a renamed key
+   moves to its new key with a warning, and a removed key, or an old key beside its new one, is exit 2. Then each
+   layer is validated on its own: profile-only keys are refused in the app, and app-only keys and `x-app-only`
+   parameters are refused in a profile;
 3. tables merge recursively; scalars and arrays are replaced; `resolved_from_profile` lists come from the org
    profile only;
 4. schema defaults are filled (profile schema, then app schema);
@@ -836,8 +925,9 @@ class DataRoots:
 - **Schemas.** `schema.load(product, name)` returns the composed document for the three composed names, unless the
   product ships the file; otherwise `roots.path(f"schema/{name}")`. A `$ref` file part `"x.json"` resolves the
   same way, so `core.schema.json` refers to the product's `modules.schema.json`.
-- **Jinja.** `render.environment(product)` uses a `ChoiceLoader` over the `templates/` directory of each root,
-  product first, with the fixed configuration. `profile_environment(product, directory)` is frappe's
+- **Jinja.** `render.environment(product)` uses a `ChoiceLoader`: the product's `templates/`, then the core's
+  `templates/<module>/` of each optional core module the product opts into, under the `<module>/` prefix (§4.2),
+  with the fixed configuration. `profile_environment(product, directory)` is frappe's
   `_NoLinkLoader` environment with the product's filters. Both are cached per `(product, directory)`.
 - **Other caches.** The manifest, snapshots and repo-policy reads are also cached per product.
 
@@ -921,7 +1011,13 @@ the strategy's base. `engine.build` dispatches as frappe did:
 
 ### 5.2 `whole` and local regions
 
-These are unchanged except for the parameterised markers:
+**Executable files.** An entry with `executable` (§4.3) marks its live item `executable`. Sync's apply sets
+`x` wherever `r` is set (`mode | (mode & 0o444) >> 2`) each time it writes the file, and also when only the bits
+are missing. A file on disk without the owner's executable bit is drift (`Item.chmod`, counted by
+`Item.changes`) even when its text is clean, with the problem `not executable (sync sets its executable
+bits)`. `git add` then records mode 100755.
+
+Local regions are unchanged except for the parameterised markers:
 
 - regions parse and splice by name;
 - an unknown, duplicate or unbalanced region is exit 2;
@@ -1309,8 +1405,8 @@ See §5.4. The template helpers are bound to the file being rendered.
 - `HEAD:<path>` is not managed;
 - the current text is not one of `FirstOptIn.legacy(current, checkout)`.
 
-**Message.** `FirstOptIn.message.format(path=…, name=identity.name, hint=…, diff=…)`. The core default
-(`FIRST_OPT_IN_MESSAGE`) is `"<path> is the checkout's own and differs from what <identity.name> writes: sync would
+**Message.** `FirstOptIn.message.format(path=…, name=identity.name, noun=identity.noun, hint=…, diff=…)`. The core
+default (`FIRST_OPT_IN_MESSAGE`) is `"<path> is the <identity.noun>'s own and differs from what <identity.name> writes: sync would
 replace it with the managed file. <hint> then pass --force to replace it. The replacement:\n<diff>"`. frappe passes
 its own template, `"{path} is the app's own and differs from what frappe-init --app writes: … then pass --force to
 replace it. The replacement:\n{diff}"` with its hint text inline, so its message is byte-identical.
@@ -1338,6 +1434,12 @@ class Command:
     sort_key: str = ""  # "" → name; frappe's order is by module name, so data-path/pin-path sort as "paths"
 
 CORE_COMMANDS: tuple[Command, ...]  # ci, config, data-path, pin-path (sort_key "paths"), policy, profile, repo, sync
+
+@dataclass(frozen=True)
+class CiStep:  # a product's own `<cli> ci <name>` (CiConfig.extra_steps, §16.A G1)
+    name: str
+    register: Callable[[argparse._SubParsersAction, Product], None]  # adds exactly `ci <name>`; set_defaults(func=run)
+    after: str = ""  # the step it follows in `ci --help`: a core step or an earlier extra step; "" → last
 
 def help_text(product: Product, key: str, default: str) -> str: ...  # product.help.get(key, default)
 def build_parser(product: Product, extra_commands: Sequence[Command] = ()) -> argparse.ArgumentParser: ...
@@ -1367,10 +1469,10 @@ def main(product: Product, argv: Sequence[str] | None = None, extra_commands: Se
 | `config [KEY]` | `--json`, `--github-output modules`, `--pyproject`, `--lock`, `--profile-path` | one item per line; tables as JSON. `config` and `profile show` find the checkout root as §15.CR1 point 4 says, with the §14 Stage 10 amendments (`pyproject.checkout_root`); `--lock` defaults to the root's `flake.lock` | 0/2/3 |
 | `profile show` | `--explain`, `--format toml\|json`, `--pyproject`, `--lock`, `--profile-path` | `[profile]`, `[modules]`, `[config]` (with `# <layer>` under `--explain`) | 0/2/3 |
 | `profile validate FILE` | `--templates DIR` | `"<file>: valid (extends <x>)"` | 0/2/3 |
-| `profile list` | — | built-ins with descriptions; `(recommended)` marks the newest | 0 |
+| `profile list` | — | `minimal` and each family's plain name, with descriptions (§4.4, §16.D) | 0 |
 | `data-path REL` | — | absolute path | 0/2 |
 | `pin-path INPUT` | `--lock`, `--writable` | directory | 0/2/3 |
-| `policy` | `--commit-msg-file F` \| `--pr`; `--major-free`; `--base-branch` | problems on stderr (`::error::` under Actions); `"<cli> policy: ok"` | 0/1/2 |
+| `policy` | `--commit-msg-file F` \| `--pr`; `--major-free` (an engine repository's own rules: no scheme, no product checks; `!` and `BREAKING CHANGE` accepted since §16.D); `--base-branch` | problems on stderr (`::error::` under Actions); `"<cli> policy: ok"` | 0/1/2 |
 | `ci <step>` | §8 | step text, plus `$GITHUB_OUTPUT` keys | 0/1/2/3 |
 | `sync` | `--write`\|`--check`, `--standards`, `--profile-path`, `--force`, `--dry-run`, `--skip-lock`, `--offline` (also `<PREFIX>_OFFLINE=1`), `--only PATH[,…]`, `--format text\|json\|github`, `--expect-rev`, `--phase all\|a\|b\|preflight` (hidden), plus `sync.add_arguments` (below) | §6.4. It acts on the checkout in the current directory; a directory whose config file is an outer checkout's (`pyproject.claimed_by`: `kit/` of a checkout keeping its table in `kit/pyproject.toml`) is refused, exit 2 "`<file>` belongs to the checkout at `<root>`: run `<sync_command>` there", in every `--format` | 0/1/2/3 |
 | `repo apply\|audit\|rollout\|doctor\|targets` | §7 | §7 | §7 |
@@ -1497,6 +1599,11 @@ These are frappe's §5.6-5.8 with the substitutions in §2.5. Their exit codes a
 - **rollout:** 0, 1, 2.
 - **doctor:** 0, 1 when a setting is missing.
 
+`repo rollout` differs from that (§16.B G10, G11): with `--to` it moves a repository on the one branch
+`standards/<engine.flake_input>`, pushed with `--force-with-lease` to the head it saw, and leaves a branch that
+carries another author's commits (a clean merge of the integration branch counts as no one's); `--emit-patch DIR --base SHA [--tag-sha SHA]` is the plan job of a release-driven
+rollout and pushes nothing. A repository it skips (another author's branch) still exits 0.
+
 ### 7.3 Repo policy rendering
 
 **Settings.** `repo-policy/repo-settings.json`, with an org override at `templates/repo-policy/<same>`, filled by
@@ -1584,17 +1691,26 @@ These are frappe's table plus `bump`. `--repo` defaults to `$GITHUB_REPOSITORY`.
 configuration accept `--set KEY=JSON` (repeatable; a dotted cfg key overridden for this step) and
 `--param KEY=JSON` (decision-table parameters). `ci.arg_aliases` registers a product's old flags on the steps that
 have the target flag: `"--x": "--engine-repo"` is a plain alias; `"--x": "--param k"` and `"--x": "--set k"` turn
-`--x V` into `--param k=V` / `--set k=V`. Aliases are listed in `--help` with `product.help` texts, so frappe's
-reusable workflows (`--frappe-nix-repo`, `--docs-patterns`, `--frappe-major`) run unchanged.
+`--x V` into `--param k=V` / `--set k=V`; `"--x": "--flag <value>"` makes `--x` a flag without a value that gives
+`--flag` the constant `<value>` (appended where `--flag` repeats, else stored, converted by its type and checked
+against its choices). Aliases are listed in `--help` with `product.help` texts, so frappe's reusable workflows
+(`--frappe-nix-repo`, `--docs-patterns`, `--frappe-major`, `--pilot-assets` = `--dispatch-after assets.yml`) run
+unchanged.
+
+**Product steps.** `ci.extra_steps` adds a product's own steps (`CiStep`, §6.1) to the `ci` subparsers, each placed
+after its `after` step (extra steps after the same step keep their order; `""` puts it after every other step).
+`ci.arg_aliases` and `product.help` apply to them as to the core's. frappe registers `relock-doctypes` this way
+(§16.A G1); `verify-rollout-patch` and `rollout-contract` are core steps (§16.B).
 
 | Step | Output to `$GITHUB_OUTPUT` | Notes |
 |---|---|---|
 | `verdict` | `verdict` | §8.3 |
-| `automerge` | `result` | |
+| `automerge` | `result` | `--locks ok\|needs-review\|""`: `verify-relock`'s decision on an empty relock (`nix_verdict`, §8.3); a github-actions PR's `--moved` defaults to its dependency names (`close_pins`) |
 | `enable-automerge` | `result` | |
+| `hold` | — | **new** (§16.A G2): `automerge.hold`: auto-merge off (`disarm`), then the `needs-review` label, and `--reason` as a notice; exit 3 when auto-merge may still be on |
 | `verify-relock` | `decision` | **new**: `ok` / `needs-review` (exit 0) or `reject` (exit 1, nothing pushed), from `ci.verify_relock(root, base, head)`, a `relock.Verification` of rejects and reviews; `--base` and `--head` are full object ids; no hook is exit 2 |
 | `relock-inputs` | `state`, `moved` | |
-| `relock-patch` | `empty` | |
+| `relock-patch` | `empty` | `git diff --cached --binary --no-renames`: a moved file is a delete and an add, so a workflow moved out of `.github/workflows/` is refused under its old path |
 | `apply-relock-patch` | — | **new**: relock-push's check of relock-plan's patch, the products' "check and apply" shell step as a core step. The patch text first (no rename, copy or mode change; mode 100644 only), then `git apply --index`, then each index entry against `HEAD`: added, modified or deleted, mode 100644, no symlink, not under `.github/`, and matched by a `ci.relock_patch_paths` glob (`globs.match`); an empty patch is refused. A refusal is exit 1; no globs is exit 2 |
 | `refuse-workflows` | — | |
 | `dispatch-ci` | `dispatched` | |
@@ -1603,6 +1719,8 @@ reusable workflows (`--frappe-nix-repo`, `--docs-patterns`, `--frappe-major`) ru
 | `fast-forward` | `moved` = `true` / `pending` / `false` | |
 | `bump` | `bumped` (comma-separated units), `sha` | **new** |
 | `drift` | — | |
+| `verify-rollout-patch` | `decision`, `tree_id`, `patch_sha256` | **new** (§16.B): the publish side of a release-driven rollout. `--repo`, `--base-sha`, `--tag`, `--tag-sha`, `--patch`, `--worktree`, `--out` (all required) and `--engine-lock FILE` (the engine's own `flake.lock` at the tag; default: read from GitHub). Writes the decision document (`decision` `publish`/`needs-review`/`reject`/`noop`, `reasons`, `patch_sha256`, `tree_id`, `branch`, `title`, `body`, `merge_method`, `automerge`, `legacy_prs`) to `--out` and exits 0 with any decision |
+| `rollout-contract` | — | **new**: prints the contract number, `1` |
 
 **Exit codes:** 0; 1 when a refusal or guard fails; 2 for a bad argument; 3 for GitHub or git.
 
@@ -1618,6 +1736,13 @@ frappe's `FastForward`:
 4. `dispatch_after` workflows.
 
 A 403 gives the workflow-file text.
+
+**Derived yarn.lock** (`--yarn-lock FILE`, a pnpm app whose release branch carries a yarn 1 lock). B moves to
+a derived commit, not to T. Its tree is T's tree plus `yarn.lock`, and its parents are T, plus B's old head
+unless T's history already holds it, so the PATCH stays a fast-forward. FILE must carry the
+`# derived-from: pnpm-lock.yaml sha256=<hex>` marker that `pnpm-to-yarn convert` writes, and the hash must be
+the sha256 of T's own `pnpm-lock.yaml`; otherwise nothing is written. Step 3 then reads back the derived commit,
+and that commit must change `yarn.lock` alone (D8). `--yarn-lock` needs `--tag`.
 
 **`post-merge-bump` flow** (`develop+series`, A-amendment) has two steps. The composite action runs both in order.
 
@@ -1716,6 +1841,7 @@ class DecisionRule:
     update: Literal["any", "major", "minor-patch"] = "any"  # minor-patch includes a grouped PR without a type
     ungrouped_named: bool = False  # match only when there is no group and at least one name
     sticky: bool = False  # policy "all" never lifts this verdict to auto
+    every_name: bool = False  # with names: match only when there is a name and every name matches (§16.A G5)
 
 def decide(product: Product, ecosystem: str, update_type: str = "", group: str = "", dependency_names: str = "",
            directory: str = "/", params: Mapping[str, list[str]] = EMPTY, engine_repo: str = "",
@@ -1726,27 +1852,37 @@ def decide(product: Product, ecosystem: str, update_type: str = "", group: str =
 
 - Rules are evaluated in order, filtered by ecosystem. All a rule's set conditions must hold, and the first
   matching rule wins.
+- `names` holds when any dependency name matches; with `every_name`, only when there is at least one name and every
+  one matches (a PR that moves only engine pins).
 - No match → `review`.
 
 **Tokens in `names`.**
 
 | Token | Expands to |
 |---|---|
-| `$engine` | `engine_repo` |
+| `$engine` | `engine_repo` and `engine_repo/*`: the engine repository or anything under it (Dependabot names a reusable workflow by its path, `<owner>/<repo>/.github/workflows/<file>`) |
 | `$rollout-inputs` | `product.rollout_inputs` |
 | `$param:<k>` | `params[k]` (`--param k=<JSON list>`) |
 
 **Policy `all`.** It turns `review` into `auto` unless the matched rule is `sticky`. `relock` and `close` are
-unchanged. `nix_verdict(relock_state)` is unchanged.
+unchanged.
 
-**Frappe value.** The §4.5 table as rules:
+**`nix_verdict(relock_state, locks=None)`.** `rollout-input-moved` → `close`; `patch` (or anything but `empty`) →
+`wait`; `empty` → `auto`, or, when the caller passes `verify-relock`'s decision (`ci automerge --locks`, any value
+including `""`), `auto` only on `ok`, else `review` (§16.A G3). Without `--locks` an empty relock auto-merges as
+before.
+
+**Applying `close`.** A github-actions PR is closed by `automerge.close_pins` with its own comment (the engine
+moves through its release rollout, which moves `flake.lock`, the pins and the rendered files together; the text is
+built from `engine.flake_input`, `identity.cli` and the first `ci.contexts` check); any other by `automerge.close`
+(the rollout inputs).
+
+**Frappe value.** The §4.5 table as rules (frappe-nix 66415f4 and 4968f02: every github-actions bump is reviewed,
+since some workflow jobs hold the GitHub App's key):
 
 - github_actions:
-  - `$engine` → review, sticky;
-  - groups docs-actions/pilot → review;
-  - names `$param:docs-patterns`, `frappe/pilot*` → review;
-  - group actions → auto;
-  - `ungrouped_named` → auto.
+  - names `$engine`, `every_name` → close;
+  - any → review, sticky.
 - npm: directory /docs-site → review; minor-patch → auto.
 - uv: minor-patch → auto.
 - pre_commit: group test-utils or name `*agritheory/test_utils*` → review; group hooks → auto; `ungrouped_named` → auto.
@@ -1763,7 +1899,7 @@ These are copied (§2.4). The update-branches bot rule:
 - never release-please, `autorelease:` labels or forks;
 - `expected_head_sha`, a limit per run, and dispatch on a `GITHUB_TOKEN` update.
 
-### 8.5 Composite actions (`devops-nix/.github/actions/`)
+### 8.5 Composite actions (`nix-devops/.github/actions/`)
 
 Every action:
 
@@ -1776,7 +1912,7 @@ Every action:
 |---|---|---|
 | `standards-install` | `cli` (req.), `engine-input` (req.), `install-spec` (req., with `{owner}`, `{repo}`, `{rev}`), `env-prefix` (req.), `python` (`3.12`), `override` (`""`, a checkout path to install instead), `fetch-token` (`""`), `hardened` (`false`), `source`, `project`, `git-sources` (`""`), `build-requirements` (a hashed `flit-core`) | Reads `.nodes[.nodes.root.inputs[<engine-input>]].locked` from `flake.lock` and runs `uv tool install --python <python> "<spec>"`. Exports `<P>_EXPECT_REV=<rev>`, or, with `override`, installs the path, exports `<P>_ALLOW_SKEW=1` and an empty `<P>_EXPECT_REV`. Exports `<P>_FETCH_TOKEN` when given. With `hardened` (a job that can hold a GitHub App's key): the engine must be locked from `source` at a full revision; `<project>` is fetched from `https://github.com/<source>` at it and installed into a venv from its `uv.lock` (`uv export --frozen`, then `uv pip install --require-hashes --no-build`), a git dependency only from a `git-sources` repository at a full revision, the project and those built offline against the hashed `build-requirements`; each revision must be on its repository's protected default branch (compare API, with `github.token`); uv pinned with its sha256, no cache or configuration (`UV_NO_CACHE=1`, `UV_NO_CONFIG=1` exported), uv, git and gh under an empty environment, the venv on the CPython the pinned uv installs (`--no-python-downloads` after); GitHub-hosted Linux X64 only. Outputs `rev`, `version` |
 | `standards-pr-policy` | `cli`, `integration` (req.), `token` (`github.token`), `major-free` (`false`), `base-branch` (`main`) | Runs `<cli> policy --pr` with `EVENT_NAME`, `BASE_REF`, `HEAD_SHA`, `HEAD_REF`, `PR_TITLE`, `REF_NAME`, `PR_AUTHOR`, `INTEGRATION` from the event context |
-| `standards-release-ff` | `cli`, `release-branch` (req.), `sha` (`github.sha`), `tag` (`""`), `bump` (`false`), `base` (`""` → `origin/<release-branch>`), `wait-checks` (`0`), `token` (req.: an App token for a push or a workflow-file move), `git-user` (`""` → the token's bot), `dry-run` (`false`) | With `bump`: `<cli> ci bump --base … --push`, then fast-forward to the new sha. Without it: `<cli> ci fast-forward …`. Outputs `moved`, `bumped` |
+| `standards-release-ff` | `cli`, `release-branch` (req.), `sha` (`github.sha`), `tag` (`""`), `version-scheme` (`""` → the checkout's), `tag-prefix` (`""` → the checkout's), `bump` (`false`), `base` (`""` → `origin/<release-branch>`), `wait-checks` (`0`), `token` (req.: an App token for a push or a workflow-file move), `git-user` (`""` → the token's bot), `dry-run` (`false`) | With `bump`: `<cli> ci bump --base … --push`, then fast-forward to the new sha. Without it: `<cli> ci fast-forward …`, with `--version-scheme` and `--tag-prefix` when given. Outputs `moved`, `bumped` |
 | `standards-deps-automerge` | `cli`, `integration` (req.), `gates` (`""` → the checkout's), `merge-method` (`squash`), `policy` (`decision-table`), `params` (`""`, newline `k=JSON`), `engine-repo` (`""`), `relock` (`""`), `moved` (`""`), `token`, `head-sha` (the event's head) | Runs `dependabot/fetch-metadata` (SHA-pinned v3, with `github.token`, never `token`), then `<cli> ci automerge --pr-url … --head-sha … --ecosystem … --update-type … --dependency-group … --dependency-names … --directory …`; `--head-sha` (passed only when `<cli> ci automerge --help` lists it, so a CLI on an older standards-core still runs) makes `gh pr merge --auto` pass `--match-head-commit`, which GitHub checks when it enables auto-merge; a verdict that labels the PR for review turns off auto-merge an earlier head enabled. Output `result` |
 | `standards-update-branches` | `cli`, `integration` (req.), `dispatch-ci` (`false`), `contexts` (`""`, newline `CHECK=WORKFLOW`), `limit` (`10`), `token` | `<cli> ci update-branches …`. Output `updated` |
 | `standards-fleet-audit` | `cli`, `fleet` (req.), `issue-repo` (`""`), `against` (`pinned`), `audit-token` (req., read-only), `issue-token` (`github.token`) | `<cli> repo audit --all --fleet … --format md --out "$RUNNER_TEMP/scorecard.md" [--issue --issue-repo …]` with `GH_TOKEN=<audit-token>` and `<P>_ISSUE_TOKEN=<issue-token>`. Appends to `$GITHUB_STEP_SUMMARY`; exit is the audit's |
@@ -1860,7 +1996,7 @@ build-backend = "flit_core.buildapi"
 
 [project]
 name = "standards-core"
-version = "1.3.0"                    # release-please extra-file; starts at 1.3.0 (devops-nix v1.2.x released)
+version = "1.3.0"                    # release-please extra-file; starts at 1.3.0 (nix-devops v1.2.x released)
 description = "Managed files, profiles, CI steps and fleet tools for product plugins"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -1887,9 +2023,9 @@ name = "standards_core"
 package = { pkgs, python ? pkgs.python3, rev ? null }:   # buildPythonPackage over ../standards (fileset minus tests, *.pyc)
   # flit-core; deps from python.pkgs (jinja2 tomlkit packaging pyyaml); pythonRuntimeDepsCheck on;
   # postInstall writes $out/${python.sitePackages}/standards_core/_source.json = { rev } when rev != null.
-  # Products pass rev = inputs.devops-nix.rev.
-pins = { pkgs, src, product, owner }:                    # lib.checks.mk script: flake.lock node "devops-nix" rev
-  # == the sha in src/py/**/pyproject.toml's standards-core URL == every <owner>/devops-nix/...@sha in
+  # Products pass rev = inputs.nix-devops.rev.
+pins = { pkgs, src, product, owner }:                    # lib.checks.mk script: flake.lock node "nix-devops" rev
+  # == the sha in src/py/**/pyproject.toml's standards-core URL == every <owner>/nix-devops/...@sha in
   # .github/** (python -m standards_core.testing.pins --root src --owner <owner>)
 conformance = { pkgs, product, package, module }:        # runs python -m standards_core.testing.conformance <module>
   # with the product package on PYTHONPATH (module = "kit_nix_tools.product:PRODUCT")
@@ -1911,21 +2047,21 @@ check = { pkgs, interpreters ? pythonLib.defaultInterpreters }:  # the core suit
   - Product *concepts* are a review matter, not a grep: the core reads no product context key (for example
     `tools_deps`; `UvLockHandler` takes a `packages` callable instead, §5.1).
 - The frappe parity harness (§11.3) names the product and so lives outside the grep's paths, in
-  `devops-nix/parity/frappe/`.
+  `nix-devops/parity/frappe/`.
 
 ### 10.3 How products depend on the core
 
 - **pip.** The product declares
-  `"standards-core @ git+https://github.com/<owner>/devops-nix@<sha>#subdirectory=standards"` in
+  `"standards-core @ git+https://github.com/<owner>/nix-devops@<sha>#subdirectory=standards"` in
   `[project].dependencies`. uv and flit accept the URL dependency inside a URL-installed product (A4). In
   development, a path source (`[tool.uv.sources] standards-core = { path = "…/standards", editable = true }`) is
   used until push (plan execution mechanics).
-- **Nix.** The product package lists `base.lib.standards.package { inherit pkgs python; rev = inputs.devops-nix.rev; }`
+- **Nix.** The product package lists `base.lib.standards.package { inherit pkgs python; rev = inputs.nix-devops.rev; }`
   in `dependencies`.
 - **Pins check.** The product adds `lib.standards.pins` as a `standards-core-pins` check: the lock node, the URL and
   the action `@sha` must be equal.
 - **Reachability.** "Reachable from main or a `v*` tag" needs the network, so it is the same module with
-  `--reachable https://github.com/<owner>/devops-nix` in the product's CI (a `git fetch` plus
+  `--reachable https://github.com/<owner>/nix-devops` in the product's CI (a `git fetch` plus
   `git merge-base --is-ancestor`), not a sandboxed check.
 - **Moving pins.** The product's `bump-base` rewrites all three, plus the dev `uv.lock`.
 
@@ -2053,13 +2189,16 @@ Every test is a `unittest.TestCase` collected by pytest. The rewrite rules:
 | `test_repo_targets.py` | `repo targets` text and JSON rows, `branches` fallback, `private`, a not-opted-in target, facts from the clone, clone directory named after the repository |
 | `test_conformance.py` | both stubs conform; a broken stub copy fails each rule of §11.4 once |
 
-**Frappe parity harness** (`devops-nix/parity/frappe/`, outside `standards/` so the neutrality grep does not
-see it). A script, not a flake check (devops-nix has no frappe-nix input, and must not: frappe-nix locks
-devops-nix). Given a frappe-nix checkout path, it builds the stub product with Frappe string values
+**Frappe parity harness** (`nix-devops/parity/frappe/`, outside `standards/` so the neutrality grep does not
+see it). A script, not a flake check (nix-devops has no frappe-nix input, and must not: frappe-nix locks
+nix-devops). Given a frappe-nix checkout path, it builds the stub product with Frappe string values
 (identity, markers, help texts, first-opt-in message, `url_placeholders`, `ci.arg_aliases`) and compares, on a
 fixture app, against frappe-nix-tools' own output: `sync --format json` (key order), header lines, `profile show
---format json` (cfg key order), the first-opt-in refusal text, `repo-policy` renderings and `--help`. It runs
-from stage 3 on (§12) and in devops-nix CI when a frappe-nix ref is configured; S0 later takes it over.
+--format json` (cfg key order), the first-opt-in refusal text, `repo-policy` renderings and `--help`. From
+frappe-nix's stage F1 on it imports frappe-nix's own `PRODUCT`: its values replace the retyped ones, and
+`config`, `profile show`/`list` and `pin-path` run the core with it against frappe-nix-tools on the same apps,
+exit code, stdout and stderr byte for byte. It runs from stage 3 on (§12) and in nix-devops CI when a
+frappe-nix ref is configured; S0 later takes it over.
 
 ### 11.4 Conformance (`standards_core.testing.conformance.check(product)`)
 
@@ -2070,20 +2209,24 @@ each part arrives with the code it exercises, so a product building on an early 
 
 - `Product` builds (`__post_init__`).
 - Every core module is present. `modules.schema.json` defines exactly `modules.names`, each with `enable`.
-- The composed schemas load. Every built-in profile validates. `minimal` turns on only `modules.required`.
+- The composed schemas load. Every built-in profile a checkout names (`minimal`, each family's newest snapshot)
+  validates; every older snapshot file loads (§16.D). `minimal` turns on only `modules.required`.
+- The deprecation table (§16.D): each rename's new key is in the profile or app schema, and no rename is past its
+  window.
 - Every manifest fragment parses; every handler named is a core strategy name or in `product.handlers`; every
   template and `seed_template` exists in a root; every `uses` key resolves (`schema.node_at`).
 - Every env var the product names with the core's prefix rule starts with `env_prefix + "_"`.
 
 **Render part (stage 3, core PR 3):**
 
-- Every fixture: sync `--write --offline` then `--check` exits 0 under `minimal` and every `recommended@*`, and two
-  renders are byte-identical.
+- Every fixture: sync `--write --offline` then `--check` exits 0 under `minimal`, `recommended` (and
+  `deployment`, when shipped), and two renders are byte-identical. Older snapshots are not rendered (§16.D).
 - Every `seed_template` contains its entry's anchor.
 
 **CI part (stage 7, core PR 4):**
 
-- Every `DecisionRule` uses a verdict and an `update` value that exist.
+- Every `DecisionRule` uses a verdict and an `update` value that exist, and sets `every_name` only with `names`.
+- The `ci` command builds with `ci.extra_steps` (each adds exactly its own step) and `ci.arg_aliases` (§16.A).
 - `ci.gates` and `ci.labels` are consistent with `repo-policy` placeholders.
 - For every `Branching` with flow `post-merge-bump`: rendering each fixture under it, `ci.ci_workflow` and every
   workflow in `ci.contexts` (YAML-parsed) have `on.push.branches` matching the integration branch (§8.2). The
@@ -2165,7 +2308,7 @@ requests the plan's milestones name ("core PR 1–4"; plan "Workstreams" and B7)
      `.github/workflows/selftest-standards.yml`.
    - `docs/library.md` (rule 6, Standards section), `docs/conventions.md` (shared exit codes and sync flags, the
      `<P>_*` names the core reads), and the release-please extra-files for `standards/`.
-   - A check that `uv tool install` works from a git URL, a path and an override (Verification, devops-nix).
+   - A check that `uv tool install` works from a git URL, a path and an override (Verification, nix-devops).
 10. **Retrofit of the change requests** (PR 5, §15).
     - Core: CR1 in full: `Identity.config_paths`, `Hooks.config_file`, `pyproject.config_path` through the hook
       (with `config_paths`, `config_rel`, `checkout_root`, `root_for`) and every read and write of the table
@@ -2643,21 +2786,26 @@ Deviations made while implementing, with the reason for each.
 ### Stage 9
 
 - **`testing/pins.py`** takes, besides §10.2's `--root`, `--owner` and `--reachable URL`: `--input` (the root
-  flake input, default `devops-nix`), `--repo` (its GitHub name, default the input's), `--pyproject GLOB`
+  flake input, default `nix-devops`), `--repo` (its GitHub name, default the input's), `--pyproject GLOB`
   (repeatable, default `py/**/pyproject.toml`; hidden directories and `node_modules` are skipped) and `--branch`
   (what `--reachable` reads, default `main`). It reads `standards-core @ …` in `[project].dependencies` and
   `[project.optional-dependencies]`; at least one is required, each must be `git+https://github.com/<owner>/<repo>@
   <40-hex>#subdirectory=standards`, and a `.github/**` reference on a comment line is not read (an action's usage
   comment names `@<sha>`). Owners compare case-insensitively (GitHub's). `--reachable` makes a blobless bare clone
   and asks `git for-each-ref --contains`. Exit 0, 1 (a problem), 2 (an argument), 3 (an unreadable lock, a failed
-  clone). `lib.standards.pins` takes `input ? "devops-nix"` and `pyprojects ? [ ]` to match, and names its
+  clone). `lib.standards.pins` takes `input ? "nix-devops"` and `pyprojects ? [ ]` to match, and names its
   check `<product>-standards-core-pins-check`. Its tests are `test_pins_check.py` (`test_pins.py` is
   `common/pins.py`'s).
 - **Action inputs beyond §8.5.** `working-directory` (default `.`) on every action that reads the checkout (all but
   `standards-update-branches`): a product checkout in a subdirectory (frappe's `app-root`), and the selftest's
   throwaway checkout. `standards-fleet-audit` has `env-prefix` (default: `cli` upper-cased, `-` → `_`), since it
   sets `<P>_ISSUE_TOKEN` and §8.5 lists no prefix input. `standards-release-ff` also outputs `sha` (the commit the
-  branch moved, or is to move, to).
+  branch moved, or is to move, to), and takes `version-scheme` and `tag-prefix` (empty passes nothing), which
+  become `ci fast-forward`'s `--version-scheme` and `--tag-prefix`: a product's own release names `semver` and `v`
+  without the `<cli> ci fast-forward` step inline. The step refuses a `version-scheme` that is not a scheme name
+  (`[a-z][a-z0-9-]*`, the CLI checks it is one the product has) and a `tag-prefix` that is not the start of a tag
+  name (`[A-Za-z0-9][A-Za-z0-9._/-]{0,31}`); `tests/standards-release-ff.sh` (check `standards-release-ff`) runs
+  the step's script against a fake CLI.
 - **`standards-release-ff` with `bump`.** The bump pushes with `token` through a `GIT_CONFIG_COUNT` extra header
   for github.com (replacing what `actions/checkout` persisted), so the checkout needs no stored credentials. The
   checkout must be at `sha`, with the whole history (a shallow one is unshallowed). `git-user` empty is the token's
@@ -2670,7 +2818,9 @@ Deviations made while implementing, with the reason for each.
   `standards-install` can install it. `standards-pr-policy` runs on the pull request with `major-free` (this
   repository has no table: an engine repository's own rules), with `committed` 1.1.11 from PyPI on PATH.
   `standards-release-ff` runs the tags flow as a dry run in a throwaway stub checkout under `$RUNNER_TEMP` (the
-  step reads the checkout's configuration), moving `standards-selftest/throwaway-<run id>` to the newest `v*` tag.
+  step reads the checkout's configuration), moving `standards-selftest/throwaway-<run id>` to the newest `v*` tag, once with
+  the checkout's scheme and prefix and once with `version-scheme: semver` and `tag-prefix: v`; a `version-scheme`
+  with a shell metacharacter is refused.
   `standards-update-branches` runs against an integration branch no pull request targets
   (`standards-selftest/no-pull-requests`), not another repository: nothing to update with a read-only token. The
   recorded fetch-metadata cases are inline in the workflow.
@@ -3012,3 +3162,315 @@ off in every built-in profile.
 so every render of that fixture, under every profile and in the CI part, has it on.
 
 ---
+
+## 16. Change requests from the frappe-nix migration
+
+frappe-nix-tools gained generic CI behaviour after the core was copied from it (2026-11-05). Before frappe-nix
+becomes a product plugin (`docs/proposals/frappe-nix-on-standards-core.md`, Phase 1), the core catches up, so the
+plugin behaves as frappe-nix does today. Each change names no product and leaves a product that does not use it as
+it was, unless the entry says otherwise.
+
+### 16.A ci catch-up (G1–G9)
+
+- **G1: product `ci` steps.** `CiConfig.extra_steps: tuple[CiStep, ...]` (`standards_core.commands.CiStep`:
+  `name`, `register(subparsers, product)`, `after`). `commands.ci.register` registers the core's steps
+  (`ci.CORE_STEPS`, in their `--help` order), then each extra step, which must add exactly `ci <name>` (aliases of
+  its own parser allowed; anything else is `RuntimeError`), and places it after its `after` step: a core step or an
+  extra step listed before it. Extra steps after the same step keep their order, and `after=""` puts a step after
+  all others. The order is set on the subparsers' command list and choices, so `ci --help` lists them in place.
+  `ci.arg_aliases` and `product.help` apply to extra steps. `Product.__post_init__` refuses a step that is not a
+  `CiStep`, has a name that is not kebab-case, shadows a core step or is listed twice, or names an unknown `after`
+  (§3.2); conformance builds the `ci` parser (§11.4). frappe registers `relock-doctypes`, `verify-rollout-patch` and
+  `rollout-contract` through it.
+- **G2: `ci hold`, and disarm before the label.** `automerge.disarm(pr_url)` runs `gh pr merge --disable-auto`
+  whatever the PR's state; when that fails it reads the PR back and raises `EnvError` (exit 3) unless the read
+  says `autoMergeRequest` is null. `automerge.label(product, pr_url, name, repo="")` disarms first when `name` is
+  `needs-review`, so every needs-review label (a review verdict, a failed safety rule, a refused
+  `gh pr merge --auto`) turns auto-merge off before it is applied, and a PR whose auto-merge may still be on is
+  never labelled: the step fails. `automerge.hold(product, pr_url, repo="", reason="") -> "needs-review"` is
+  `label` plus the reason as a notice; `<cli> ci hold --pr-url URL [--repo R] [--reason TEXT]` runs it. The old
+  `disable(pr_url)` (read the state first, ran after the label, failed with a notice only) is gone. A `review`
+  verdict in `apply` is `hold`.
+- **G3: `ci automerge --locks`.** `verdict.nix_verdict(relock_state, locks=None)`: with `locks` given (any value,
+  `""` included), an `empty` relock is `auto` only when `locks == "ok"`, else `review`; with `locks=None` (the flag
+  left out) it stays `auto`. `--locks` takes `""`, `ok` or `needs-review`; `automerge.apply(..., locks=)` passes it
+  on.
+- **G4: `close_pins`.** `automerge.apply(..., ecosystem=)`: a `close` verdict for a `github_actions` PR calls
+  `close_pins(product, pr_url, pins)`, which comments "This PR moves only `<engine.flake_input>` pins (`<pins>`).
+  … (`<cli> repo rollout`) … never passes `<first ci.contexts check>`'s sync check. Closing." and closes the PR;
+  other ecosystems keep `close`. `ci automerge`'s `--moved` defaults, for a github-actions PR, to the PR's
+  dependency names.
+- **G5: decision-table rules.** `DecisionRule.every_name`: with `names`, the rule holds only when there is a name
+  and every one matches (`every_name` without `names` is a conformance problem). `$engine` expands to `engine_repo`
+  and `engine_repo/*`, so a reusable workflow named by its path is an engine pin. §8.3's frappe value is the
+  current §4.5 table: github-actions PRs moving only engine pins close, every other github-actions PR is review
+  (sticky). The stub's table gains the closing rule in front of its `$engine` review rule.
+- **G6: `relock.make_patch`** passes `--no-renames` to `git diff --cached --binary` and `--name-only`.
+- **G7: constant aliases.** `ci.arg_aliases` takes `"--old": "--flag <value>"` for any target other than `--param`
+  and `--set`: `--old` takes no value and gives `--flag` the constant (`append_const` when `--flag` repeats, else
+  `store_const`; converted by its `type` and checked against its `choices`; a refused value, or a target that takes
+  no value, is `RuntimeError` when the parser is built). frappe's `"--pilot-assets": "--dispatch-after assets.yml"`.
+- **G8: the drift count.** `report.render`'s "N file(s) drifted" counts distinct paths.
+- **G9: `defaults.warn_changed`** prints nothing when the version `HEAD`'s caller workflows name is the running
+  `identity.version` or newer (an unparsable running version still compares).
+
+**Parity harness.** `parity/frappe/check.py` builds the frappe product with `--pilot-assets` as a constant alias
+and stand-ins for frappe's three steps through `ci.extra_steps` (each a copy of frappe's parser), and compares the
+verdicts of a metadata matrix under both policies between the frappe decision table above and frappe-nix-tools'
+`verdict.decide`, and `nix_verdict` with and without `locks`.
+
+### 16.B rollout (G10–G12)
+
+frappe-nix moved its fleet rollout to a release-driven workflow (`rollout.yml`): a plan job with no token runs each
+consumer's code and emits a patch, and a publish job verifies the patch with the tag's own tools before a token
+exists. odoo-nix and wordpress-nix can use the same flow, so the generic half moves into the core.
+
+**G12: `ci verify-rollout-patch` and `ci rollout-contract`** (`ci/rolloutpatch.py`), core steps after `drift` in
+`ci.CORE_STEPS` (frappe-nix registers no stand-in for them through `ci.extra_steps`). The core keeps:
+
+- patch hygiene: the extended headers (no rename, copy, mode change or submodule), each entry of the patch applied to
+  the base in a temporary index (`git apply --cached`; regular `100644` files only, a deletion of a file or a link,
+  no absolute path, `..`, control character or `.git` component) and `tree_id` from `git write-tree`;
+- the `flake.lock` rule: the root's `engine.flake_input` node locks `github:<engine.repo>` at exactly `--tag-sha`;
+  every node reachable from the root other than through the engine equals the base's (renumbering allowed); the
+  nodes under the engine equal the engine's own `flake.lock` at the tag (read from GitHub, or `--engine-lock`),
+  except a `follows` the base already had; no unreachable node; the engine node's `original` is the base's unless
+  `ci.rollout_original_move(base, new)` allows the move (default: never; frappe-nix allows `release-<N>` →
+  `release`);
+- the render: every non-lock path is what the tag's sync renders from the base plus the verified lock files (the
+  plan `sync --check` builds, in process), byte for byte, or `needs-review` for a JSON file with the same data in
+  another layout; a path the render changes and the patch does not, or the reverse, is `reject`;
+- the second line: a local region (`markers.local`, any of `#`, `//`, `<!--`) is unchanged; a `seed` file is only
+  created; outside the managed blocks of a `sentinel` file (the core's block markers) or a `blocks` file (also
+  `ci.rollout_block_markers`), the text is unchanged, except that a `sentinel` entry with `absorb` or `claims`
+  (`rolloutpatch.removes_lines`) may lose lines there, never gain or change one (absorb and claims remove lines;
+  sync never adds one there);
+- `sync --check --expect-rev <tag sha>` on the result, a problem the base already has word for word being
+  `needs-review`;
+- the decision document and `$GITHUB_OUTPUT` keys `decision`, `tree_id`, `patch_sha256`; the branch
+  `standards/<engine>`, the title `chore(deps): <engine> <tag>`, `legacy_prs` (`standards/<engine>-v*`), the
+  `automerge` safety rule (`github.gates_protected`), the tools-version check (`--tag` must be
+  `v<identity.version>`), and `CONTRACT = 1`. `<PREFIX>_ALLOW_SKEW` and `<PREFIX>_URL_OVERRIDE` are unset while it
+  runs.
+
+The lock contents become a product hook. `ci.rollout_lock_paths` (globs; not `flake.lock`, not under `.github/`)
+names the files besides `flake.lock` whose content comes from the plan, and `ci.rollout_lock_rules(review)` judges
+them: `review` is a `rolloutpatch.LockReview` (the base checkout and its `RepoConfig`, `base_sha`, `tag`, `tag_sha`,
+every tracked lock path's bytes at the base, and each changed one's bytes after the patch, `None` when deleted), and
+the result a `relock.Verification` whose rejects reject and whose reviews go to a person. The two are set together
+(`__post_init__`). **Default: no lock path but `flake.lock`.** Any other lock file the patch changes is then held to
+the render, which never writes a file a lock command makes, so it is `reject`: a product takes plan content only
+where it has rules for it. frappe-nix keeps its uv, yarn, node-lock stamp and `frappe-runtime` rules (`uv_problems`,
+`yarn_problems`, `stamp_problems`, `runtime_problems`, `parse_runtime`, `fetch_runtime`, the closures,
+`tools_floor_roots`, the `nix/uv.lock` deletion rule) in frappe-nix-tools behind `rollout_lock_rules`, with
+`rollout_lock_paths = ("nix/uv.lock", "tools/uv.lock", "yarn.lock", "nix/node-locks/**")`, its `.gitignore` and
+`__init__.py` markers in `rollout_block_markers`, and its frozen-branch rule in `rollout_original_move`.
+
+Flags and output stay frappe's, so `rollout.yml` keeps working once frappe-nix-tools is on the core: the one renamed
+flag, `--frappe-nix-lock`, is `--engine-lock`, and frappe-nix maps it with `ci.arg_aliases`
+(`"--frappe-nix-lock": "--engine-lock"`). The PR body names the engine, `identity.sync_command` and
+`identity.cli` instead of frappe's fixed text.
+
+**G11: `repo rollout --emit-patch DIR --base SHA [--tag-sha SHA]`**, the rollout workflow's plan job. With one
+`--repo` and `--to` (no `--profile-to`, `--all` or `--dry-run`; else exit 2), it clones the repository, requires
+`--base` to be on the integration branch (`git merge-base --is-ancestor` after fetching it) and the integration
+branch at `--base` to be the same, checks `--base` out detached, runs `sync.rollout_prepare(root, rc, True)` and the
+plan's commands, stages everything and writes `DIR/patch` (`git diff --cached --binary --full-index <base>`) and
+`DIR/meta.json`: `repo`, `integration`, `base_sha`, `tag`, `tag_sha`, `state`, `tools_version`
+(`identity.version`). `state` is `patch`, `noop` (empty patch) or `superseded`. With `--tag-sha` the plan reads no
+GitHub: a lock at any other commit after the engine's update is `superseded`. Without it, `tag_sha` is `--to`'s commit
+from GitHub, a lock that descends from it (`compare` says `ahead`, `moved_past`) is `superseded`, and any other
+mismatch fails the repository (`check_reached`). The `nix` commands run with `scrubbed_env()` (no variable named
+`GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` or `SSH_AUTH_SOCK`, none ending `_TOKEN`, `_KEY`, `_SECRET` or
+`_PASSWORD`, and `GH_CONFIG_DIR` an empty temporary directory, removed when the command ends), and every git command
+after them through `git_safe` (`core.hooksPath=/dev/null`, `core.fsmonitor=false`).
+
+**G10: `repo rollout` by hand** follows the same rules as the workflow, so a person and the bot take turns on one
+branch:
+
+- one branch `standards/<engine.flake_input>` (a profile-only run keeps `standards/profile-<short rev>`); the old
+  per-release `standards/<engine>-v*` pull requests are closed with a comment naming the new one;
+- `product.sync.rollout_prepare(root, rc, write)` runs before the nix commands (with `write=False` under
+  `--dry-run`, whose lines it adds to the plan); the nix commands run with `scrubbed_env()` and every git command
+  after them through `git_safe`;
+- before the push the branch's commits that the integration branch lacks are read (`foreign_commits`): a commit is
+  the rollout's only when both its author and committer are the rollout bot (the engine's
+  `engine.rollout_workflow`, read at `--to` from the repository the lock names, its `env.BOT` when it is a `[bot]`
+  login; `""` when the product names no workflow) or the email `git var GIT_AUTHOR_IDENT` gives, and its subject
+  starts `chore(deps): <engine>`. A clean merge of the integration branch (`clean_integration_merge`) is not
+  foreign either, whoever made it, so the merges an app's update-branches job (`ci update-branches`) adds to an
+  open rollout pull request do not pause the next rollout: exactly two parents, the second an ancestor of
+  `origin/<integration>`, and the commit's tree equal to `git merge-tree --write-tree <parent 1> <parent 2>`'s
+  with exit 0. Author, committer and subject are not read. A merge with a conflict resolved or an edit of its
+  own, a merge of any other branch, an octopus merge, and any merge when git lacks `merge-tree --write-tree`
+  (before 2.38) stay foreign. Any other commit leaves the branch alone, with a comment on its open pull
+  request, unless the branch is stale: its latest pull request (`state=all`, newest first) is closed or merged and
+  its head is the commit seen, which the rollout replaces;
+- the push is `git push --force-with-lease=refs/heads/<branch>:<seen head>` (an empty lease when there was no
+  branch), so a commit pushed meanwhile fails the repository instead of being lost;
+- an open pull request's auto-merge is turned off before the push (`automerge.disarm`, which raises when it may
+  still be on: the push does not happen), the open pull request is edited (title and body) instead of a new one
+  being opened, and auto-merge is enabled under the safety rule with `head_sha` the commit pushed
+  (`automerge.enable`). With `--no-auto-merge` the pull request is disarmed instead.
+
+`automerge.disarm(pr_url)` and `automerge.enable(product, pr_url, repo, integration, gates, merge_method,
+head_sha)` are §16.A G2's.
+
+`engine.rollout_workflow` (`""` → none; a relative POSIX path, checked in `__post_init__`) is on `Engine`, as it
+describes the engine repository; frappe-nix sets `".github/workflows/rollout.yml"`. The parity harness compares
+`rollout_bot` with frappe-nix-tools' over the same contents-API answers.
+
+### 16.C executable files and optional core modules (claude-code)
+
+**Why.** frappe-nix#369 adds a `claude-code` module: Claude Code's PreToolUse hook that runs the repository's prek
+hooks (and its commit-msg hooks) before a `git commit`, because prek runs on `git commit` only in a clone where
+someone ran `prek install`. Nothing in it is Frappe's, so it moves into the core instead of into the frappe
+plugin, where odoo-nix and wordpress-nix can take it too. It needs a manifest key the core lacked (G13), and the
+core had no way to ship a module a product may leave out: core modules are the six every product must include
+(§4.2), and the core shipped no manifest fragments (§4.3).
+
+**G13, the `executable` key.** §4.3's entry key and §5.2's paragraph. `Entry.executable` (only on `whole`, else
+`ManifestError`); `Item.executable` and `Item.chmod`; `engine.mark_executable` on the live entry's item;
+`commands/sync._apply` writes when the text differs and chmods `x` wherever `r` when the item is executable.
+
+**Optional core modules.** §4.2's paragraph and §3.2's rule: `Modules.core_optional` opts in;
+`product.CORE_OPTIONAL_MODULES` lists the modules and their handler names; `scaffold/optional.py` adds their
+handlers and context values. A product that does not opt in sees nothing new: no fragment (so no path clash with
+odoo-nix's own `.claude/settings.json`, which its `ide.agents` writes whole), no template, no `core.schema.json`
+key, no handler name, no context key.
+
+**The `claude-code` module** (`scaffold/claude_code.py`, `data/manifest.d/claude-code.json`,
+`data/templates/claude-code/prek-pre-commit.sh`):
+
+- Parameters `enable` (false) and `timeout` (600 s, the hook's Claude Code timeout).
+- `.claude/hooks/prek-pre-commit.sh`: `whole`, `header: none`, `executable`. The script needs its shebang on line
+  1, so the managed header line is line 2, from `render.header(product, "shell", False)` (the product's
+  markers). Its other product values come from `identity`: the docs line from `docs_url` (dropped when empty), the
+  dev-shell probe `command -v <identity.cli>`, and `<env_prefix>_PREK_OUT`, the variable it hands prek's output
+  through. The failure messages name no product's hooks.
+- `.claude/settings.json`: `json-merge` with the core handler `claude-settings`, which owns only the hook group whose
+  command runs the script (frappe's `scaffold/claude_code.merge`, unchanged). Every other key is the checkout's; a
+  file that held only the hook is deleted when the hook goes; while the entry is not live, a file the merge can't
+  read is left alone.
+- **Live condition.** Both entries have `when: claude_code.live`: true when a manifest entry renders
+  `.pre-commit-config.yaml` (one of its modules on and its `when` true), or, when no entry manages that path, the
+  checkout tracks one of its own. It is computed in `engine.build` after the context (it evaluates other entries'
+  `when`), so it is the same on every machine and in `--check`. For frappe it equals `precommit_live`, the `when`
+  of frappe's `.pre-commit-config.yaml` entry. A product without a managed config (none today) gets the hook as
+  soon as the checkout commits its own config.
+- **`.gitignore`.** The products write `.gitignore` differently (frappe's legacy blocks, odoo-nix's and
+  wordpress-nix's sentinel blocks), so the core has no `.gitignore` entry. The context value carries the lines
+  instead: `claude_code.gitignore` is `claude_code.GITIGNORE` (a comment and `/.claude/settings.local.json`)
+  while the module is on, else `""`. A product appends it in its own block (a template:
+  `{% if claude_code.gitignore %}…{% endif %}`; a handler: the constant), so the line goes with the module.
+- The context value `claude_code` also holds `script`, `managed`, `docs`, `cli` and `env`.
+
+**Byte parity with #369.** Rendered for a stub product with frappe-nix's identity and markers, the settings file
+(new, merged into a file with other hooks, either timeout), the hook command and the `.gitignore` lines (frappe's
+starts with one more blank line, which its block adds) are byte-identical. So are the script's shebang, header
+line, dev-shell probe and variable name. The script differs in five lines, each on purpose: the docs line is
+`identity.docs_url` (frappe's names its `managed-files.md` page); the header comment and the bare-prek notice say
+"the dev shell", not "the app's dev shell"; the failure text says "Some hooks (the formatters)" instead of naming
+`ruff-format, oxfmt, ssort`; and a comment says "(a license header)" instead of `validate_copyright`.
+A product that wants its own wording ships `templates/claude-code/prek-pre-commit.sh` (§4.6).
+
+**Checks.** `tests/test_claude_code.py`; `lib.standards.check` puts shellcheck on PATH, and the suite runs it on
+the rendered script.
+
+### 16.D rolling channel and deprecations (G14)
+
+**Why.** Every Avunu repository follows one rolling release channel, as nixpkgs' unstable channel does: one
+`release` branch per repository, fast-forwarded to every tag; a major is a `feat!` commit that release-please bumps,
+with no new branch, no new profile range and no profile snapshot; a rename keeps a warning alias for a deprecation
+window of about three months, not tied to a major, and is then refused with a message naming its replacement
+(`mkRenamedOptionModule`, then `mkRemovedOptionModule`); and changed defaults are announced by sync, not frozen in
+snapshots. Before this the core's only rename support was `ci.arg_aliases`, for flags.
+
+**The deprecation table.** `Modules.renamed` (`Renamed(old, new, since)`, dotted key paths and a `YYYY-MM-DD`),
+`Modules.removed` (`Removed(key, message)`) and `Modules.deprecation_days` (default 90), with the core's own
+`config.CORE_RENAMED` and `config.CORE_REMOVED` (empty today) ahead of the product's.
+
+- `config.migrate(product, doc, label, *, strict=True)` returns the document with each renamed key moved to its new
+  key (creating tables on the way; a parent table the move leaves empty goes) and one warning per renamed key
+  used. A removed key, or an old key set beside its new one, is exit 2 (`ConfigError`), every one named with its
+  label and the removal's message. `strict=False` reads an old built-in snapshot: removed keys dropped, the new
+  name winning.
+- `resolve_doc` applies it to the app table and the org profile before `validate_app` and `validate_profile`, so an
+  old key is never refused as unknown; `profile validate` applies it to the file it checks. It does not apply to
+  the product's newest built-in snapshots: conformance validates those as shipped.
+- Warnings go to stderr as `<name>: warning: <file> [tool.<table>]: <old> is renamed to <new> (since <date>): set
+  <new> instead; the old name may be refused after <since + deprecation_days>` (an org profile's label is
+  `profile <source>`), once per key and label in a process (`config.warn`, `config._WARNED`). They are kept in
+  `Resolved.warnings`. `resolve_doc(..., quiet=True)` keeps them without printing; `engine.previous` and
+  `engine.history`, which resolve committed states, are quiet. `resolve_doc(..., where=...)` names the config file;
+  `resolve` passes its path relative to the root.
+- **The window.** `config.window_end(product, item)` is `since + deprecation_days`; `config.expired(product, today)`
+  lists the renames past it. An expired rename is a **conformance failure**, not a warning at product build time
+  and not a runtime change: the alias keeps working (and warning) in every release built from it, and the product's
+  own suite fails on the first run after the window, until the entry moves to `removed` with a message naming the
+  new key. `__post_init__` checks only the table's shape (§3.2), never the date, so no installed tool starts failing
+  on a calendar day. Conformance also refuses a rename whose new key neither the profile nor the app schema has.
+
+**Snapshot names** (§4.4). `minimal` and the families' plain names are the only built-ins a checkout names
+(`config.listed_names`, `profile list`). A named snapshot resolves to its family with a warning
+(`config.snapshot_lines`): each default that differs from the snapshot file and the `key = <old>` line that keeps
+it, or, when the product no longer ships the file, the warning alone. `Resolved.builtin` is the stem resolved,
+`Resolved.builtin_ref` the name asked for. `cfg["profile"]` stays the name as written, so templates that print it
+render unchanged bytes. Conformance validates and renders `minimal` and each family's newest snapshot; older files
+only have to load (`config.load_builtin`). The changed-defaults warning follows an org profile's `extends` too, and
+prints the keeping line instead of "pin profile = <snapshot>".
+
+**Majors.** `policy --major-free` (an engine repository's own rules) keeps its name and its other rules (no
+version scheme, no product checks, `--base-branch`), and no longer refuses `!` or `BREAKING CHANGE`; `Rules.no_bang`
+is gone. The flag is kept, not deprecated: every engine's `pr-policy` workflow and the `standards-pr-policy`
+action's `major-free` input pass it, and its remaining meaning is still right. A `VersionScheme` whose major is
+fixed (an app whose major follows the framework's, the stub's `stub-major`) still refuses `!`, `BREAKING CHANGE`
+and a `Release-As` with another major: that is the app's version contract, not a per-major branch.
+
+**`requires-<product>`** needs no change: `check_requires` takes any PEP 440 specifier, so a floor (`">=2.11"`) is
+enough, and nothing in the core recommends an upper bound.
+
+**Per-major assumptions, and what was done.**
+
+| Where | Assumption | Done |
+|---|---|---|
+| `Engine.release_branch` | was a `release-{major}` template | already gone: one branch, `__post_init__` refuses a `{…}` template (§3.2) |
+| An org profile reference ending `/v<N>` (`github:`, `gitlab:`) or `?ref=v<N>` (`git+https://`) | a per-major profile branch | `config.per_major_ref`/`per_major_line`: resolution warns ("per-major profile branches are retired and stop moving: follow /release (<ref>)"), so do `repo rollout --profile-to` and audit A10 (whose "behind" note could never fire on a frozen branch). Rewriting the ref is the product's sync (`sync.rollout_prepare`, G10) |
+| `repo rollout --profile-to latest` | `nix flake update standards-profile` follows the ref as written, so a `/v<N>` ref stays frozen | reported, not changed: the rewrite to `/release` is the product's (G10) |
+| `dev-shell.<engine>-url` (`Engine.url_key`) set to a frozen `release-<N>` | a checkout's own engine URL is left alone | reported, not changed; frappe's rollout leaves a frozen branch (`leave_frozen_release`) through G10's hook |
+| Skew rows (§9.4), `ci fast-forward`, rulesets (`release-branch.json`) | none: they name the one release branch | none |
+| `ci verdict`'s `update = "major"` rule field | Dependabot's semver-major of a dependency | none: a dependency's major, not a channel |
+| Built-in snapshots and `snapshot_at` | a snapshot per minor, chosen by the caller's version | kept as data (above) |
+
+**Tests.** `standards/tests/test_deprecations.py` (the table's shape, `migrate`, resolution of the table and the org
+profile, `quiet`, `profile validate`, the window and the conformance rows, named snapshots shipped and retired,
+`profile list`, an old snapshot that only loads, per-major references in resolution, audit and rollout);
+`test_profiles`, `test_config`, `test_compose`, `test_policy` updated.
+
+### 16.E the unit's noun in messages
+
+The core's messages called the unit a product manages a "checkout" ("set it in the checkout's [tool.<table>]");
+frappe-nix's users see "app" in the same messages. `Identity.noun` (default `"checkout"`, §3.1, checked as a slug
+in §3.2) is that word, and every core message that names the unit takes it, so a product whose users say app sets
+`noun = "app"` and keeps its messages byte for byte. A product that leaves it unset prints what it printed before.
+
+Messages that take it: the schema validator's and `config.validate_profile`'s app-only key ("set it in the
+<noun>'s [tool.<table>]"), `config.validate_app`'s profile-only key ("a single <noun> that needs it"), an in-repo
+profile outside the unit, the required module ("every opted-in <noun> has it"), an org profile read without the
+unit's directory, `flakelock.locked_pin`'s unknown input ("neither the <noun>'s nor <engine>'s"), a managed path
+or an `[[extra-files]]` path outside the unit, the shallow-history refusal (`History.noun`, set by
+`engine.history`), `FIRST_OPT_IN_MESSAGE` (the new `{noun}` field; a product's own template may use it), the
+retract notices of `whole`, `seed` and `jsonc-merge` and the `whole` absent-file finding, sync's refusal of a
+nested config file, `profile validate`'s fixture errors, the drift issue body, the missing-release-branch
+refusal, and the flag and subcommand help of `config`, `ci`, `pin-path`, `profile show` and `sync`.
+
+Not changed: the long `--help` descriptions taken from module docstrings (`Product.help` overrides them), schema
+`description`s, the `toml-merge` and `json-merge` retract warnings, which already say "app's" and stay so for
+the products on the core, and `ci verify-rollout-patch`'s "the checkout is at <sha>", which names the clone's
+work tree, not the unit.
+
+**Tests.** `standards/tests/test_noun.py` raises the configuration, schema, pin, path and shallow-history
+messages, the first opt-in refusal and the `seed` notice for the stub and for a copy with `noun = "app"`, checks
+that no flag help of the latter names a checkout and that the stub's help is as before; the existing suites keep
+asserting the default wording of the rest (`test_sync`, `test_jsonc`, `test_kit`, `test_profiles`,
+`test_bootstrap`). `test_product` formats `FIRST_OPT_IN_MESSAGE` with `noun`.

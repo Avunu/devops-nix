@@ -9,19 +9,21 @@ description: >-
 #
 # Tags flow, once release-please tagged a release:
 #
-#   - uses: <owner>/devops-nix/.github/actions/standards-release-ff@<sha> # vX.Y.Z
+#   - uses: <owner>/nix-devops/.github/actions/standards-release-ff@<sha> # vX.Y.Z
 #     with:
 #       cli: kit-nix
 #       release-branch: version-16
 #       sha: ${{ needs.release-please.outputs.sha }}
 #       tag: ${{ needs.release-please.outputs.tag_name }}
+#       version-scheme: semver # optional: the checkout's releases.version-scheme
+#       tag-prefix: v # optional: the checkout's releases.tag-prefix
 #       token: ${{ steps.app-token.outputs.token }}
 #
 # Post-merge-bump flow, on every push to the integration branch and on `workflow_run`
 # completed of its CI, from a checkout of the integration branch with the whole history
 # (`fetch-depth: 0`) and `persist-credentials: false`:
 #
-#   - uses: <owner>/devops-nix/.github/actions/standards-release-ff@<sha> # vX.Y.Z
+#   - uses: <owner>/nix-devops/.github/actions/standards-release-ff@<sha> # vX.Y.Z
 #     with:
 #       cli: kit-nix
 #       release-branch: "18.0"
@@ -50,6 +52,24 @@ inputs:
     description: >-
       The release tag the branch must equal after the move (the tags flow). Empty: the
       required checks of the commit guard the move instead.
+    default: ""
+  version-scheme:
+    description: >-
+      `--version-scheme` for the move: the scheme whose tag rule applies (`semver`, or one
+      the product adds). Empty passes nothing: the checkout's `releases.version-scheme`.
+      Naming `semver` with `tag` lets the move run outside a checkout of the product.
+    default: ""
+  tag-prefix:
+    description: >-
+      `--tag-prefix` for the move (`v`): the prefix of the release tags. Empty passes
+      nothing: the checkout's `releases.tag-prefix`.
+    default: ""
+  yarn-lock:
+    description: >-
+      The derived yarn.lock file for the tags flow (`--yarn-lock`, DESIGN §8.2): the branch
+      moves to a commit on the tag that adds it, not to the tag. A path to the file (absolute,
+      or relative to the checkout) that `pnpm-to-yarn convert` wrote for the tag's
+      pnpm-lock.yaml; needs `tag`. Empty passes nothing.
     default: ""
   bump:
     description: "`true`: run `<cli> ci bump --push` first (the post-merge-bump flow)."
@@ -99,6 +119,9 @@ runs:
         RELEASE_BRANCH: ${{ inputs.release-branch }}
         SHA: ${{ inputs.sha }}
         TAG: ${{ inputs.tag }}
+        VERSION_SCHEME: ${{ inputs.version-scheme }}
+        TAG_PREFIX: ${{ inputs.tag-prefix }}
+        YARN_LOCK: ${{ inputs.yarn-lock }}
         BUMP: ${{ inputs.bump }}
         BASE: ${{ inputs.base }}
         WAIT_CHECKS: ${{ inputs.wait-checks }}

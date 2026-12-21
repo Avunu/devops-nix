@@ -69,11 +69,16 @@ class Item:
     # The manifest entry the item was rendered for; ``None`` for a whole-repo check, a
     # retired file or a lock. Phase B's lock steps read its handler and ``relock_when``.
     entry: manifest.Entry | None = field(default=None, repr=False, compare=False)
+    # A whole file sync keeps executable (the manifest's ``executable``): sync sets its
+    # executable bits whenever it writes it, and ``chmod`` says the bits alone are
+    # missing.
+    executable: bool = False
+    chmod: bool = False
 
     @property
     def changes(self) -> bool:
         return self.code == DRIFT and (
-            self.wanted != self.current or self.command is not None
+            self.wanted != self.current or self.command is not None or self.chmod
         )
 
     def diff(self) -> str:
@@ -165,7 +170,8 @@ def inside(product: Product, root: Path, path: str, *, link_ok: bool = False) ->
     parts = PurePosixPath(path).parts
     if not parts or PurePosixPath(path).is_absolute() or ".." in parts:
         raise ConfigError(
-            f"{path!r} is not a path inside the checkout: a managed path must be"
+            f"{path!r} is not a path inside the {product.identity.noun}: a managed path"
+            " must be"
             " relative, without .."
         )
     if _CONTROL.search(path):
@@ -497,7 +503,12 @@ def previous(
     try:
         profile_doc, _ = _profile_at(product, root, "HEAD", doc, profile_dir)
         resolved = config.resolve_doc(
-            product, doc, root=root, checkout=checkout, profile_doc=profile_doc
+            product,
+            doc,
+            root=root,
+            checkout=checkout,
+            profile_doc=profile_doc,
+            quiet=True,
         )
     except Exception:  # noqa: BLE001 — a state that does not resolve tells nothing
         return None
@@ -535,6 +546,7 @@ def history(
     ``truncated``, and a state whose locked profile can't be fetched makes the history
     ``unknown``: a question it can't answer fails (``context.ever``, exit 3)."""
     out = context.History()
+    out.noun = product.identity.noun
     config_paths = history_paths(product, root)
     try:
         edits = repo.git(
@@ -590,7 +602,12 @@ def history(
         if state not in elsewhere:
             try:
                 resolved = config.resolve_doc(
-                    product, doc, root=root, checkout=checkout, profile_doc=profile_doc
+                    product,
+                    doc,
+                    root=root,
+                    checkout=checkout,
+                    profile_doc=profile_doc,
+                    quiet=True,
                 )
             except Exception:  # noqa: BLE001, S112 — a state that no longer resolves tells nothing
                 continue
@@ -614,6 +631,7 @@ def history(
                 checkout=checkout,
                 profile_doc=profile_doc,
                 on_github=True,
+                quiet=True,
             )
         except Exception:  # noqa: BLE001, S112 — as above
             continue
@@ -736,7 +754,9 @@ def entries_for(
                 f"[[extra-files]] {e.path} is a path {product.identity.name} manages"
             )
         if PurePosixPath(e.path).is_absolute() or ".." in PurePosixPath(e.path).parts:
-            raise ConfigError(f"[[extra-files]] {e.path} must stay inside the checkout")
+            raise ConfigError(
+                f"[[extra-files]] {e.path} must stay inside the {product.identity.noun}"
+            )
         if (part := unmanaged_dir(product, e.path)) is not None:
             raise ConfigError(
                 f"[[extra-files]] {e.path} is inside {part}/, which sync never writes"
@@ -1030,6 +1050,21 @@ def untracked_lock_problems(plan: Plan) -> list[Item]:
 
 # --- the plan ----------------------------------------------------------------------------
 
+NOT_EXECUTABLE = "not executable (sync sets its executable bits)"
+
+
+def mark_executable(root: Path, it: Item) -> None:
+    """Marks ``it`` as a file sync keeps executable; one on disk without its owner's
+    executable bit is drift (``chmod``), even when its text is clean."""
+    it.executable = True
+    if it.current is None or it.wanted is None or it.code not in (CLEAN, DRIFT):
+        return
+    if not (root / it.path).stat().st_mode & 0o100:
+        it.chmod = True
+        if it.code == CLEAN:
+            it.code = DRIFT
+            it.problem = NOT_EXECUTABLE
+
 
 def handler_for(product: Product, entry: manifest.Entry) -> Handler:
     """The handler serving ``entry``: its ``handler``, else its strategy's base."""
@@ -1099,6 +1134,10 @@ def build(
     ctx["previous"] = previous(product, root, checkout, profile_dir)
     ctx["history"] = history(product, root, checkout, profile_dir)
     entries = entries_for(product, cfg, root)
+    if product.modules.core_optional:
+        from standards_core.scaffold import optional
+
+        optional.add_context(product, ctx, entries, checkout)
     templates = profile_templates(product, root, cfg, profile_dir)
     check_overrides(templates, entries)
     plan = Plan(
@@ -1140,6 +1179,10 @@ def build(
         elif module_on and rendering.evaluate(entry.when, ctx):
             check_uses(product, ctx, entry, path)
             items = handler.render(plan, entry, path, current, templates)
+            if entry.executable:
+                for it in items:
+                    if it.path == path:
+                        mark_executable(root, it)
         elif current is not None:
             gone = (
                 handler.absent(plan, entry, path, current)

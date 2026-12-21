@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import re
 import string
 from collections.abc import Callable, Mapping, Sequence
@@ -14,12 +15,15 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
     from standards_core.ci.relock import Verification
+    from standards_core.ci.rolloutpatch import LockReview
     from standards_core.ci.verdict import DecisionRule
+    from standards_core.commands import CiStep
     from standards_core.commands.policy import PrContext
     from standards_core.commands.repo.audit import Audit, RowSpec
     from standards_core.commands.repo.doctor import Row as DoctorRow
     from standards_core.commands.repo.targets import Target
     from standards_core.common.config import Resolved
+    from standards_core.common.repoconfig import RepoConfig
     from standards_core.scaffold.bootstrap import Runner
     from standards_core.scaffold.context import NS, Checkout
     from standards_core.scaffold.engine import Item, Plan
@@ -49,7 +53,7 @@ def default_committed_argv(root: Path) -> list[str]:
 
 
 FIRST_OPT_IN_MESSAGE = (
-    "{path} is the checkout's own and differs from what {name} writes: sync would replace it"
+    "{path} is the {noun}'s own and differs from what {name} writes: sync would replace it"
     " with the managed file. {hint} then pass --force to replace it. The replacement:\n{diff}"
 )
 
@@ -61,6 +65,12 @@ CORE_MODULES: tuple[str, ...] = (
     "dependabot",
     "ci",
     "repo-policy",
+)
+# The optional core modules (§4.2): module → the handlers it registers. A product opts
+# into one by listing it in both ``Modules.names`` and ``Modules.core_optional``; only
+# then does it get the module's manifest fragment, templates, schema and handlers.
+CORE_OPTIONAL_MODULES: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {"claude-code": ("claude-settings",)}
 )
 # Names the core registers itself, which a product's mappings may not shadow (§3.2).
 CORE_VERSION_SCHEMES: tuple[str, ...] = ("semver",)
@@ -82,8 +92,84 @@ _SLUG = re.compile(r"[a-z][a-z0-9-]*")
 _KEBAB = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 _ENV_PREFIX = re.compile(r"[A-Z][A-Z0-9_]*")
 _REPORT_KEY = re.compile(r"[a-z][a-z0-9_]*")
-_ALIAS_TARGET = re.compile(r"--[a-z0-9][a-z0-9-]*|--(?:param|set) [a-z0-9][a-z0-9._-]*")
-_OPT_IN_FIELDS = frozenset({"path", "name", "hint", "diff"})
+# "--flag", "--flag <constant>" (a flag without a value, §8.1) or "--param|--set <key>"
+_ALIAS_TARGET = re.compile(
+    r"--(?!(?:param|set) )[a-z0-9][a-z0-9-]*(?: \S+)?|--(?:param|set) [a-z0-9][a-z0-9._-]*"
+)
+_OPT_IN_FIELDS = frozenset({"path", "name", "noun", "hint", "diff"})
+
+
+def _extra_step_problems(steps: Sequence[Any]) -> list[str]:
+    """What is wrong with ``ci.extra_steps``: each a ``CiStep`` with a new kebab-case
+    name, placed after a core step or an extra step listed before it."""
+    from standards_core.ci import CORE_STEPS
+    from standards_core.commands import CiStep
+
+    out: list[str] = []
+    seen: list[str] = []
+    for i, step in enumerate(steps):
+        if not isinstance(step, CiStep):
+            out.append(f"ci.extra_steps[{i}] is not a CiStep")
+            continue
+        where = f"ci.extra_steps[{i}] ({step.name!r})"
+        if not _KEBAB.fullmatch(step.name):
+            out.append(f"{where}: the name is not kebab-case")
+        if step.name in CORE_STEPS:
+            out.append(f"{where} shadows the core's step")
+        elif step.name in seen:
+            out.append(f"{where} is listed twice")
+        if step.after and step.after not in (*CORE_STEPS, *seen):
+            out.append(
+                f"{where}: after {step.after!r} names no core step and no extra step"
+                " listed before it"
+            )
+        seen.append(step.name)
+    return out
+
+
+_KEY_PATH = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
+
+
+def _deprecation_problems(mods: Modules) -> list[str]:
+    """``modules.renamed``, ``modules.removed`` and ``modules.deprecation_days`` (§3.2):
+    dotted paths, ISO dates, each old key once, and no chain or overlap."""
+    out: list[str] = []
+    olds: set[str] = set()
+    for item in mods.renamed:
+        where = f"modules.renamed {item.old!r}"
+        for path in (item.old, item.new):
+            if not _KEY_PATH.fullmatch(path):
+                out.append(f"{where}: {path!r} is not a dotted key path")
+        if item.old == item.new:
+            out.append(f"{where}: renamed to itself")
+        if item.old in olds:
+            out.append(f"{where}: listed twice")
+        olds.add(item.old)
+        try:
+            datetime.date.fromisoformat(item.since)
+        except ValueError:
+            out.append(f"{where}: since {item.since!r} is not YYYY-MM-DD")
+    for item in mods.renamed:
+        if item.new in olds:
+            out.append(
+                f"modules.renamed {item.old!r}: its new name {item.new!r} is renamed"
+                " too; point it at the final name"
+            )
+    gone: set[str] = set()
+    for item in mods.removed:
+        where = f"modules.removed {item.key!r}"
+        if not _KEY_PATH.fullmatch(item.key):
+            out.append(f"{where}: not a dotted key path")
+        if item.key in gone:
+            out.append(f"{where}: listed twice")
+        if item.key in olds:
+            out.append(f"{where}: also in modules.renamed; keep it in one")
+        if not item.message.strip():
+            out.append(f"{where}: the message is empty; name the replacement")
+        gone.add(item.key)
+    if mods.deprecation_days <= 0:
+        out.append("modules.deprecation_days must be positive")
+    return out
 
 
 def core_data_root() -> Path:
@@ -126,6 +212,9 @@ class Identity:
     config_required: bool = True
     # argparse description; "" → f"{name} standards tools. See {docs_url}."
     description: str = ""
+    # what messages call one opted-in repository: "set it in the checkout's
+    # [tool.<table>]"; "app" for a product whose users say app (DESIGN §16.E)
+    noun: str = "checkout"
 
     @property
     def requires_key(self) -> str:
@@ -189,8 +278,13 @@ class Engine:
     # read from the locked engine tree to decide a re-exec
     version_file: str = "version.txt"
     tool_python: str = "3.12"  # `uv tool run --python` for audit's pinned tool runs
-    # the engine's input that locks this core (§9.4)
-    base_input: str = "devops-nix"
+    # the engine's input that locks this core (§9.4). The default's older name,
+    # `devops-nix`, is still read from a lock that has it (flakelock.base_input).
+    base_input: str = "nix-devops"
+    # The engine repository's rollout workflow, whose `env.BOT` names the bot its
+    # rollout commits as (`repo rollout` by hand reads it); "" → only your own commits
+    # count as the rollout's.
+    rollout_workflow: str = ""
 
 
 @dataclass(frozen=True)
@@ -218,6 +312,25 @@ class Paths:
 
 
 @dataclass(frozen=True)
+class Renamed:
+    """A configuration key moved to a new name (DESIGN §16.D): its value maps to
+    ``new`` and resolution warns. Both set in one document is exit 2."""
+
+    old: str  # dotted key path, "checks.docs-url"
+    new: str  # dotted key path, "docs.url"
+    since: str  # "YYYY-MM-DD": the release that renamed it; the window starts here
+
+
+@dataclass(frozen=True)
+class Removed:
+    """A configuration key that is gone: set anywhere, it is exit 2 with ``message``,
+    which names what replaced it (DESIGN §16.D)."""
+
+    key: str  # dotted key path
+    message: str  # "renamed to docs.url on 2026-09-01"
+
+
+@dataclass(frozen=True)
 class Modules:
     # every module, in documentation order; must include CORE_MODULES (§4.2)
     names: tuple[str, ...]
@@ -233,6 +346,15 @@ class Modules:
     resolved_from_profile: tuple[str, ...] = ()
     # the module every opted-in checkout has on (enable = false is exit 2)
     required: str = "dev-shell"
+    # keys of profiles and checkout tables renamed: alias with a warning (§16.D)
+    renamed: tuple[Renamed, ...] = ()
+    # keys refused with a message naming their replacement (§16.D)
+    removed: tuple[Removed, ...] = ()
+    # days a rename warns before conformance asks for it in `removed`
+    deprecation_days: int = 90
+    # the optional core modules the product opts into (CORE_OPTIONAL_MODULES, §4.2);
+    # each is also in ``names``, where the product places it
+    core_optional: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -257,7 +379,8 @@ class FirstOptIn:
     hint: str  # where the checkout's own content goes instead (printed with the diff)
     # texts replaced silently
     legacy: Callable[[str, Checkout], list[str]] = lambda current, checkout: []
-    # format fields: {diff}, and any of {path}, {name} (identity.name), {hint}
+    # format fields: {diff}, and any of {path}, {name} (identity.name),
+    # {noun} (identity.noun), {hint}
     message: str = FIRST_OPT_IN_MESSAGE
 
 
@@ -450,6 +573,11 @@ class SyncHooks:
     ] = lambda plan, runner, args, changed, touched: []
     # argv run after `nix flake update` in repo rollout
     rollout_steps: tuple[tuple[str, ...], ...] = ()
+    # (root, rc, write) → what `repo rollout --to` edits in the clone before the nix
+    # commands (with write=False: would edit), one line each; [] → nothing (§16.B)
+    rollout_prepare: Callable[[Path, RepoConfig, bool], list[str]] = (
+        lambda root, rc, write: []
+    )
 
 
 @dataclass(frozen=True)
@@ -468,14 +596,33 @@ class CiConfig:
     # audit A5's workflow; under post-merge-bump it must run on push (§11.4)
     ci_workflow: str = "ci.yml"
     nightly_workflow: str = ""  # audit A5's nightly; "" → none
-    # old `ci` flag → "--new-flag" or "--param <k>"/"--set <k>" (§8.1)
+    # old `ci` flag → "--new-flag", "--new-flag <constant>" or "--param <k>"/"--set <k>"
+    # (§8.1)
     arg_aliases: Mapping[str, str] = mapping_field()
+    # the product's own `ci` steps, placed among the core's (§8.1); no shadowing
+    extra_steps: tuple[CiStep, ...] = ()
     # globs of the paths `ci apply-relock-patch` lets a relock patch touch (§8.1);
     # () → the product pushes no relock patch
     relock_patch_paths: tuple[str, ...] = ()
     # (root, base, head) → what the relocked files say, for `ci verify-relock` (§8.1);
     # None → the step is exit 2
     verify_relock: Callable[[Path, str, str], Verification] | None = None
+    # Release-driven rollout (`ci verify-rollout-patch`, §8.1, §16.B). Globs of the files
+    # besides flake.lock whose content a rollout patch takes from the plan; () → none:
+    # every other path must be what sync renders.
+    rollout_lock_paths: tuple[str, ...] = ()
+    # What those files say, judged against the base: rejects and needs-review reasons.
+    # Set exactly when rollout_lock_paths is.
+    rollout_lock_rules: Callable[[LockReview], Verification] | None = None
+    # (base original, new original) → whether the engine node's `original` may move
+    # that way in a rollout (a consumer moved off a branch that no longer moves);
+    # default: never.
+    rollout_original_move: Callable[[Mapping[str, Any], Mapping[str, Any]], bool] = (
+        lambda base, new: False
+    )
+    # (begin line, end line) pairs of the product's own managed blocks in a `blocks`
+    # file: the text outside them may only lose lines in a rollout.
+    rollout_block_markers: tuple[tuple[str, str], ...] = ()
 
 
 # --- the product --------------------------------------------------------------------
@@ -529,7 +676,7 @@ class Product:
         """Every §3.2 rule this product breaks, each naming the field."""
         out: list[str] = []
         ident = self.identity
-        for name in ("name", "cli", "table"):
+        for name in ("name", "cli", "table", "noun"):
             value = getattr(ident, name)
             if not _SLUG.fullmatch(value):
                 out.append(f"identity.{name} {value!r} is not ^[a-z][a-z0-9-]*$")
@@ -576,6 +723,26 @@ class Product:
                 out.append(f"modules.github_only names {name!r}, not a module")
         if mods.required not in seen:
             out.append(f"modules.required {mods.required!r} is not a module")
+        out += _deprecation_problems(mods)
+        if len(set(mods.core_optional)) != len(mods.core_optional):
+            out.append("modules.core_optional lists a module twice")
+        for name in mods.core_optional:
+            if name not in CORE_OPTIONAL_MODULES:
+                known = ", ".join(CORE_OPTIONAL_MODULES)
+                out.append(
+                    f"modules.core_optional names {name!r}, not an optional core"
+                    f" module ({known})"
+                )
+            elif name not in seen:
+                out.append(
+                    f"modules.core_optional names {name!r}, which modules.names lacks"
+                )
+            for handler in CORE_OPTIONAL_MODULES.get(name, ()):
+                if handler in self.handlers:
+                    out.append(
+                        f"handlers key {handler!r} shadows the optional core module"
+                        f" {name}'s handler"
+                    )
 
         for attr, core in (
             ("version_schemes", CORE_VERSION_SCHEMES),
@@ -614,8 +781,9 @@ class Product:
             if not _ALIAS_TARGET.fullmatch(value):
                 out.append(
                     f"ci.arg_aliases[{key!r}] = {value!r} is not --<flag>,"
-                    " --param <key> or --set <key>"
+                    " --<flag> <value>, --param <key> or --set <key>"
                 )
+        out += _extra_step_problems(self.ci.extra_steps)
 
         for glob in self.ci.relock_patch_paths:
             pure = PurePosixPath(glob)
@@ -629,6 +797,38 @@ class Product:
                     f"ci.relock_patch_paths: {glob!r} is not a relative POSIX glob"
                     " outside .github/"
                 )
+
+        for glob in self.ci.rollout_lock_paths:
+            pure = PurePosixPath(glob)
+            if (
+                not glob
+                or glob == "flake.lock"
+                or pure.is_absolute()
+                or "\\" in glob
+                or any(part in ("", ".", "..", ".github") for part in glob.split("/"))
+            ):
+                out.append(
+                    f"ci.rollout_lock_paths: {glob!r} is not a relative POSIX glob"
+                    " outside .github/ (flake.lock is the core's)"
+                )
+        if bool(self.ci.rollout_lock_paths) != (self.ci.rollout_lock_rules is not None):
+            out.append(
+                "ci.rollout_lock_paths and ci.rollout_lock_rules must be set together"
+            )
+        for pair in self.ci.rollout_block_markers:
+            if len(pair) != 2 or not all(p.strip() for p in pair) or pair[0] == pair[1]:
+                out.append(
+                    f"ci.rollout_block_markers: {pair!r} is not two different lines"
+                )
+        workflow = self.engine.rollout_workflow
+        if workflow and (
+            PurePosixPath(workflow).is_absolute()
+            or ".." in PurePosixPath(workflow).parts
+            or "\\" in workflow
+        ):
+            out.append(
+                f"engine.rollout_workflow {workflow!r} is not a relative POSIX path"
+            )
 
         if bool(self.fixtures) != (self.hooks.write_fixture is not None):
             out.append("fixtures and hooks.write_fixture must be set together")
@@ -652,7 +852,7 @@ class Product:
             if fields is None or not fields <= _OPT_IN_FIELDS or "diff" not in fields:
                 out.append(
                     f"first_opt_in {item.path!r}: message must format only"
-                    " {path}, {name}, {hint} and {diff}, and {diff} at least"
+                    " {path}, {name}, {noun}, {hint} and {diff}, and {diff} at least"
                 )
         return out
 

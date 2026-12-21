@@ -3,7 +3,7 @@ title: Conventions
 description: How frappe-nix and odoo-nix name and do the jobs they both do, where each product stands on each decision, and the repository conventions wordpress-nix also follows.
 order: 1
 tags: [conventions, frappe-nix, odoo-nix, wordpress-nix]
-updated: 2026-12-09
+updated: 2026-12-16
 ---
 
 # Conventions
@@ -25,11 +25,17 @@ Each section gives:
 
 `<P>` stands for the product's environment prefix (`FRAPPE`, `ODOO`), and `<p>` for its lower-case name (`frappe`, `odoo`).
 
-### Renames and the 1.x line
+### Renames and the rolling channel
 
-Both products moved to the names here, even where that was a breaking change. Every rename ships with a migration note in the product's changelog and upgrading page. Every renamed option, flag and environment variable keeps an alias that warns until the product's next major release, a deliberate `Release-As: 2.0.0`, so a consumer on a 1.x release never loses a name it set. Through 1.x, in flake-parts `perSystem` and in odoo-nix's devenv module, the alias went on the product's internal `deprecations` list, folded into `lib.warn`, because `mkRenamedOptionModule` cannot warn there (odoo-nix's devenv module renamed with `lib.doRename` and `warn = false` beside that list); the NixOS modules used `mkRenamedOptionModule`. Since 2.0.0, the NixOS modules refuse a removed option with `mkRemovedOptionModule`, and the devenv modules with a `removed` helper of their own.
+Every Avunu repository follows one rolling release channel, as nixpkgs' unstable channel does:
 
-A change that alters a running deployment without anyone asking for it ships opt-in through 1.x and becomes the default in 2.0.0: unit hardening, non-root containers and odoo-nix's role image name. Both products made those the defaults in their 2.0.0 (odoo-nix#99, frappe-nix#212). Their 2.0.0 also removed every alias. An old option or flag is refused, with a message naming its replacement, and an old environment variable is no longer read. odoo-nix's 2.0.0 changes are odoo-nix#97 and #98, merged through odoo-nix#99, which this page cites.
+-   **One channel.** A repository has one branch its consumers follow, `release`, which its release workflow fast-forwards to every release tag. There are no per-major branches (`release-<N>`), and a profile repository has no `v<N>` branches: `profile = "github:<owner>/<x>-standards-profile/release"`. The standards tools warn about a profile reference that ends in `/v<N>`.
+-   **Cheap majors.** A breaking change is a `feat!` commit, or a `BREAKING CHANGE:` footer, and release-please bumps the major. Nothing else happens on a major: no new branch, no new profile version range, no profile snapshot. A profile's `requires-<product>` is a floor (`">=2.11"`), so a product's major does not strand every profile.
+-   **Renames warn, then refuse.** A renamed option, profile key, flag or environment variable keeps an alias that warns for one deprecation window, about three months from the release that renamed it, whatever the version numbers do in between. After the window, the old name is refused with a message naming its replacement. This is nixpkgs' `mkRenamedOptionModule` followed by `mkRemovedOptionModule`. Every rename ships with a migration note in the product's changelog and upgrading page. For the standards tools' own configuration keys the window is data: `Modules.renamed` and `Modules.removed` ([standards-core DESIGN §16.D](../standards/DESIGN.md)), and the product's conformance check fails once a rename's window is over, until it moves to `removed`.
+-   **Changed defaults are announced, not frozen.** `minimal` and `recommended` (and `deployment`, for a product with [deployment projects](#deployment-projects)) are the only built-in profiles. When a release changes a default, sync prints each changed default and the line that keeps the old value. A named snapshot such as `recommended@1.0` still resolves, to `recommended`, with a warning that lists each default that differs.
+-   **Changes that alter a running deployment** without anyone asking for it ship opt-in first, and become the default after a deprecation window, in a release whose changelog says so.
+
+History: before the rolling channel, an alias warned until the product's next major release, a deliberate `Release-As: 2.0.0`, and a 1.x consumer never lost a name it set. Through 1.x, in flake-parts `perSystem` and in odoo-nix's devenv module, the alias went on the product's internal `deprecations` list, folded into `lib.warn`, because `mkRenamedOptionModule` cannot warn there (odoo-nix's devenv module renamed with `lib.doRename` and `warn = false` beside that list); the NixOS modules used `mkRenamedOptionModule`. Since 2.0.0, the NixOS modules refuse a removed option with `mkRemovedOptionModule`, and the devenv modules with a `removed` helper of their own. Unit hardening, non-root containers and odoo-nix's role image name shipped opt-in through 1.x and became the defaults in each product's 2.0.0 (odoo-nix#99, frappe-nix#212), which also removed every alias: an old option or flag is refused, with a message naming its replacement, and an old environment variable is no longer read. odoo-nix's 2.0.0 changes are odoo-nix#97 and #98, merged through odoo-nix#99, which this page cites.
 
 ## Naming rule
 
@@ -281,6 +287,30 @@ A JavaScript target is a directory with a `package.json`: an Odoo addon, a Frapp
 -   **Status:** partial: frappe-nix's dev shell installer is its own, with the same manager rule, not `lib.node.command`.
 -   **Check:** the base's `lib-node`. odoo-nix's `node-*` and `node-built`, and frappe-nix's `node-pnpm` and `node-modules`.
 
+## Browser tests
+
+A project's browser tests are a Playwright suite in its own repository, beside the code they test. They run in three places, with one config, from one package that `lib.playwright.mkSuite` builds:
+
+| Where | When | What runs | How it shows |
+| --- | --- | --- | --- |
+| CI, the product's `e2e` gate | every pull request, a required check | every test, against a throwaway stack with the product's demo data | `ci / e2e`: the job summary's table, `::error` annotations on the failing lines, the report and traces as the `e2e` artifact, the check report's comment (`playwright-report`) |
+| the pull request's preview | after the preview is up, not required | the tests tagged `@prod`, inside the preview's container | the preview's own check |
+| production | on a timer, where the host turns it on | the tests tagged `@prod`, inside the application's container | node_exporter metrics (`e2e_*`), the journal, the failed run's report on disk |
+
+### The suite
+
+-   **Convention:** the suite's config is a plain Playwright config, run with `npx playwright test` on a laptop as it is. Nothing in it names CI or a schedule: the runner lays its settings over it from `E2E_*` variables (lib/playwright/kit/wrap.mjs): the address, the reporters, the output directory, the tag filter, the resolver rules. A test that only reads, and needs nothing but a production database and its own sign-in, is tagged `@prod` in its title. Everything else is untagged and runs only where the demo data is. A setup project (a sign-in) is never filtered: the projects that depend on it are.
+
+    Its `@playwright/test` is the minor nixpkgs ships (`--save-exact`), or `mkSuite` refuses it with the command that fixes it. The command always runs nixpkgs' copy, with nixpkgs' Chromium, and never downloads a browser.
+-   **Check:** the base's `lib-playwright` (the kit and the version check) and `lib-playwright-run` (a VM).
+
+### Scheduled runs
+
+-   **Convention:** a scheduled run happens where the application runs, never across the internet. The suite opens the public address (`https://<hostname>`), so redirects, cookies and the application's idea of its own URL are production's. `resolve` sends that name to the application's own loopback TLS listener, on port 443 with a self-signed certificate, for both halves of a test: the browser through Chromium's `--host-resolver-rules`, the test process (`request`, `page.request`) through kit/resolve.cjs. A host that only counts visits, such as analytics or an ad pixel, is listed in `block`.
+
+    A run that reports is the unit's success, whatever the tests found. The metrics carry the result, and the alerts read them. A run that leaves no summary fails the unit. A passing run keeps its `summary.json`. A failed run also keeps its HTML report and traces, for `retentionDays`, at `/var/lib/e2e/<name>/runs/latest-failure`.
+-   **Check:** the base's `lib-playwright-run`: a suite under a name the machine cannot resolve, blocked and unblocked hosts, the metrics, and the reports a passing and a failing run keep.
+
 ## Scaffolder
 
 frappe-nix's `frappe-init` and odoo-nix's `odoo-init`, both Python since frappe-nix#108 and odoo-nix#71.
@@ -343,7 +373,7 @@ The leaf pieces inside both devenv modules ([library](library.md#development-she
 ### Ports
 
 -   **Convention:** every TCP port the shell binds is a base the product picks plus one offset, 0 to 899, a hash of the project's `name` (`sha256(name)[0:4] mod 900`), taken from `lib.ports`. A linked worktree (`.git` a file) salts the hash with its path when `ports.worktreeSalt` is on. `<P>_NIX_PORT_OFFSET` picks another offset for one shell and wins over `ports.offset`; a value outside 0 to 899 is ignored with a warning. The devenv module declares its `ports` tree with `lib.ports.options` (see [The development shell option tree](#the-development-shell-option-tree)); the bases stay the product's (frappe-nix: web 8000, MariaDB 3306, socket.io 9000, Mailpit 19000 to 21000; odoo-nix: HTTP 10000, gevent 11000, PostgreSQL 12000, Mailpit 13000 and 14000), clear of each other so a bench and a project never meet.
--   **Runtime leases:** what `lib.ports` gives is the *preferred* port. devenv's port allocator is the identity under the flake integration, so two copies of one project (CI checkouts, which are never linked worktrees, or two clones) prefer the same ports, and nothing evaluated can move a taken one. A product may lease its ports when `devenv up` starts: a first process claims each preferred port host-wide for the project's lifetime and moves past a taken one, or refuses it where `ports.strict` says so (`<P>_NIX_STRICT_PORTS` at run time), and writes the ports in force to `$DEVENV_RUNTIME/<p>-nix/ports.json`. Consumers then read that file, not the evaluated values. A product that commits a port (frappe-nix's bench mode, whose `webserver_port` is in `common_site_config.json`) is strict by default.
+-   **Runtime leases:** what `lib.ports` gives is the *preferred* port. devenv's port allocator is the identity under the flake integration, so two copies of one project (CI checkouts, which are never linked worktrees, or two clones) prefer the same ports, and nothing evaluated can move a taken one. A product may lease its ports when `devenv up` starts: a first process claims each preferred port host-wide for the project's lifetime and moves past a taken one, or refuses it where `ports.strict` says so (`<P>_NIX_STRICT_PORTS` at run time), and writes the ports in force to `$DEVENV_RUNTIME/<p>-nix/ports.json`. Consumers then read that file, not the evaluated values. `lib.portLease.mk` is that lease, for any product. A product that commits a port (frappe-nix's bench mode, whose `webserver_port` is in `common_site_config.json`) is strict by default.
 -   **CI jobs:** a product that does not lease can still keep jobs that share a self-hosted host apart: the `port-offset` action (`.github/actions/port-offset`) runs before the step that enters the shell and exports `<P>_NIX_PORT_OFFSET`, the first offset from a hash of the run and runner whose ports nothing on the host holds. Two jobs choosing in the same moment can agree only when their hashes do (1 in 900). odoo-nix's `odoo-test.yml` is the first to use it (odoo-nix#166 carries the same step inline).
 -   **Adopted:** both take `lib.ports` (frappe-nix#130; odoo-nix#58 and #62, which ended its fixed ports). frappe-nix leases its nginx and Mailpit ports at `devenv up` (frappe-nix#144): app mode moves, bench mode refuses. odoo-nix uses the evaluated ports as they are.
 -   **Status:** decided. Leasing is a product's choice.
@@ -462,7 +492,7 @@ The pieces in the NixOS modules ([library](library.md#production)), adopted in f
     | --- | --- | --- |
     | A JIT (W+X memory) | `profiles = [ "jit" ]` | Node (frappe-nix's socketio); odoo-nix's Odoo units |
     | Headless Chromium | `profiles = [ "chromium" ]`: the JIT, `capset` (each child drops its capabilities, even under `--no-sandbox`), user namespaces, `AF_NETLINK` | frappe-nix's units that render PDFs, with `chromium.enable` |
-    | wkhtmltopdf | `profiles = [ "wkhtmltopdf" ]`: QtWebKit's JIT | frappe-nix's units that render PDFs, with `wkhtmltopdf.enable`; odoo-nix's Odoo units |
+    | wkhtmltopdf | `profiles = [ "wkhtmltopdf" ]`: the `chromium` profile plus `chroot` (pdfkiln keeps Chromium's sandbox on), as the wkhtmltopdf the products run is pdfkiln | frappe-nix's units that render PDFs, with `wkhtmltopdf.enable`; odoo-nix's Odoo units |
     | Only unix sockets | `addressFamilies = [ "AF_UNIX" ]` | a unit that reaches its database over its socket alone |
     | Still runs as root | `capabilities = [ ... ]`, which also lets `@privileged` calls through the filter | none today: odoo-nix's `odoo-init` runs as the service user since odoo-nix#73 ([Production secrets](#production-secrets)) |
     | Anything else | `overrides = { <key> = <value>; }`, with a comment saying why | |
@@ -602,7 +632,7 @@ The pieces in the NixOS modules ([library](library.md#production)), adopted in f
 -   **Convention:** nixfmt-rs, through `nix fmt` and the nix-lint check (nixfmt, statix, deadnix), pinned by this repository's `lib.checks.nixLint`. The check also compares `statix.toml` with this repository's copy ([Repository files](#repository-files)). Each product registers it over its whole tree, leaving out what is not its own Nix:
 
     ```nix
-    nix-lint = devops-nix.lib.checks.nixLint {
+    nix-lint = nix-devops.lib.checks.nixLint {
       inherit pkgs;
       src = ./.;
       product = "odoo-nix";
@@ -649,7 +679,7 @@ The pieces in the NixOS modules ([library](library.md#production)), adopted in f
         permissions:
           contents: write # gh pr merge --auto
           pull-requests: write # gh pr merge --auto
-        uses: Avunu/devops-nix/.github/workflows/dependabot-auto-merge.yml@<sha> # vX.Y.Z
+        uses: Avunu/nix-devops/.github/workflows/dependabot-auto-merge.yml@<sha> # vX.Y.Z
         secrets:
           APP_ID: ${{ vars.AVUNU_CI_APP_ID || secrets.AVUNU_CI_APP_ID }}
           APP_PRIVATE_KEY: ${{ secrets.AVUNU_CI_PRIVATE_KEY }}
@@ -660,7 +690,7 @@ The pieces in the NixOS modules ([library](library.md#production)), adopted in f
           contents: write # update-branch
           pull-requests: write # update-branch
           actions: write # dispatch the required checks without the App
-        uses: Avunu/devops-nix/.github/workflows/dependabot-update-branches.yml@<sha> # vX.Y.Z
+        uses: Avunu/nix-devops/.github/workflows/dependabot-update-branches.yml@<sha> # vX.Y.Z
         with:
           dispatch: check.yml
         secrets:
@@ -695,7 +725,7 @@ The pieces in the NixOS modules ([library](library.md#production)), adopted in f
             with:
               ref: ${{ github.event.pull_request.head.sha }}
               persist-credentials: true # zizmor: ignore[artipacked] the action pushes
-          - uses: Avunu/devops-nix/.github/actions/pre-commit-autofix@<sha> # main (no release yet)
+          - uses: Avunu/nix-devops/.github/actions/pre-commit-autofix@<sha> # main (no release yet)
             with:
               fixers: nix fmt
               dispatch: |
@@ -733,7 +763,7 @@ The pieces in the NixOS modules ([library](library.md#production)), adopted in f
 -   **Check:** `lib.checks.nixLint` compares `statix.toml`, and `lib.checks.sharedConfig` the rest:
 
     ```nix
-    shared-config = devops-nix.lib.checks.sharedConfig {
+    shared-config = nix-devops.lib.checks.sharedConfig {
       inherit pkgs;
       src = ./.;
       product = "frappe-nix";
@@ -795,7 +825,7 @@ The pieces in the NixOS modules ([library](library.md#production)), adopted in f
       {
         # ... the product's own checks
       }
-      // devops-nix.lib.checks.conventions {
+      // nix-devops.lib.checks.conventions {
         inherit pkgs;
         src = ./.;
         product = "frappe-nix";
@@ -828,18 +858,18 @@ The pieces in the NixOS modules ([library](library.md#production)), adopted in f
 
 ### Commits
 
--   **Convention:** conventional commits, enforced by `committed` in a required `pr-policy` job, with one scope list for both products. A breaking change is a deliberate `Release-As: N.0.0` footer, never `!` or `BREAKING CHANGE`, which the policy refuses; `deprecate` is a commit type of its own.
+-   **Convention:** conventional commits, enforced by `committed` in a required `pr-policy` job, with one scope list for both products. A breaking change is marked with `!` after the type and a `BREAKING CHANGE:` footer that says what changed and what a consumer does about it, and release-please bumps the major ([Renames and the rolling channel](#renames-and-the-rolling-channel)). An engine's own `pr-policy` (`policy --pr --major-free`) no longer refuses either. An app whose version scheme fixes its major (its major follows the framework's) still has `!` refused by that scheme. `deprecate` is a commit type of its own.
 
     The rules live in this repository's `committed.toml`, and each product keeps a copy at its root, where `committed` reads it ([Repository files](#repository-files)). Its scope list is every scope either product has used, and the ones this repository's commits use, so a scope one repository coins is not refused in the other. A product's list has every shared scope and may add scopes of its own, which need no exception; a scope both products use belongs here. The commit types and the other rules are compared whole: a product cannot add a type, because the types decide releases.
 
-    This repository releases with release-please from v1.0.0 ([Releases](releases.md)) and has no `pr-policy` job. Its commits use the same types and scopes, and mark a breaking change with `!` and a `BREAKING CHANGE` footer.
+    This repository releases with release-please from v1.0.0 ([Releases](releases.md)) and has no `pr-policy` job. Its commits use the same types and scopes, and mark a breaking change the same way.
 -   **Adopted:** both enforce it with `committed.toml` and `pr-policy`. The shared list is frappe-nix's 61 scopes, the union of both products' history (frappe-nix#159), with `conventions`, `sources` and `tui` from this repository. Both products carry it: odoo-nix since odoo-nix#114, which took the whole list in place of its 30, and frappe-nix since frappe-nix#206, which added this repository's three (#33).
 -   **Status:** decided.
 -   **Check:** `lib.checks.sharedConfig` compares each product's `committed.toml` with this repository's copy. Each product's `pr-policy` job runs `committed` over its pull requests.
 
 ## Standards
 
-The app standards tools: what a product's `<cli>` (`frappe-nix`, `odoo-nix`) does over the repositories built on it, from managed files to CI and the fleet. standards-core (`standards/`, [Library: Standards](library.md#standards)) is their shared engine, and its design contract is [standards/DESIGN.md](https://github.com/Avunu/devops-nix/blob/main/standards/DESIGN.md). Below, `<P>` is the product's `Identity.env_prefix`, which the [tool-owned variables](#tool-owned-variables) rule makes `FRAPPE_NIX` and `ODOO_NIX`.
+The app standards tools: what a product's `<cli>` (`frappe-nix`, `odoo-nix`) does over the repositories built on it, from managed files to CI and the fleet. standards-core (`standards/`, [Library: Standards](library.md#standards)) is their shared engine, and its design contract is [standards/DESIGN.md](https://github.com/Avunu/nix-devops/blob/main/standards/DESIGN.md). Below, `<P>` is the product's `Identity.env_prefix`, which the [tool-owned variables](#tool-owned-variables) rule makes `FRAPPE_NIX` and `ODOO_NIX`.
 
 ### Exit codes
 
@@ -885,14 +915,14 @@ The app standards tools: what a product's `<cli>` (`frappe-nix`, `odoo-nix`) doe
 
 ### Deployment projects
 
--   **Convention:** a product whose targets include deployment projects (a WordPress site, deployed by the cluster rather than released) ships a `deployment@<minor>` built-in profile beside `recommended@<minor>`, and plain `deployment` means its newest snapshot. A deployment project has no release flow: no release tool (release-please), no tags and no release branch, so the profile keeps `releases` off and resolution refuses a checkout on it that turns `releases` on. Its other modules (commits, dependabot, ci, repo-policy) are as `recommended`'s.
+-   **Convention:** a product whose targets include deployment projects (a WordPress site, deployed by the cluster rather than released) ships a `deployment@<minor>` built-in profile beside `recommended@<minor>`, and plain `deployment`, which a checkout names, means its newest snapshot. A deployment project has no release flow: no release tool (release-please), no tags and no release branch, so the profile keeps `releases` off and resolution refuses a checkout on it that turns `releases` on. Its other modules (commits, dependabot, ci, repo-policy) are as `recommended`'s.
 -   **Adopted:** standards-core (DESIGN §4.4); wordpress-nix's site repositories are to be the first, with their required checks `ci / flake`, `ci / smoke` and `ci / audit`.
 -   **Status:** partial: no product ships a `deployment@*` snapshot yet.
 -   **Check:** each product's conformance check refuses a `deployment@*` that turns `releases` on.
 
 ### Composite actions and pins
 
--   **Convention:** a product's standards CI jobs call the `standards-*` composite actions of this repository (install, pr-policy, release-ff, deps-automerge, update-branches, fleet-audit), pinned by SHA like any action. The job graph stays in the product. The actions' `@<sha>`, the flake input `devops-nix` and the tools' `standards-core @ git+https://github.com/<owner>/devops-nix@<sha>#subdirectory=standards` dependency name one commit, which is on `main` or a `v*` tag.
+-   **Convention:** a product's standards CI jobs call the `standards-*` composite actions of this repository (install, pr-policy, release-ff, deps-automerge, update-branches, fleet-audit), pinned by SHA like any action. The job graph stays in the product. The actions' `@<sha>`, the flake input `nix-devops` and the tools' `standards-core @ git+https://github.com/<owner>/nix-devops@<sha>#subdirectory=standards` dependency name one commit, which is on `main` or a `v*` tag.
 -   **Adopted:** odoo-nix with its tools' move onto standards-core; frappe-nix in a later phase.
 -   **Status:** partial.
 -   **Check:** `standards-core-pins` (`lib.standards.pins`) in the product's checks, and `python -m standards_core.testing.pins --reachable …` in its CI.

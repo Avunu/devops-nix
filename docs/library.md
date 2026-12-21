@@ -1,10 +1,10 @@
 ---
 title: Library reference
-description: What devops-nix exports, from the secrets toolkit to the NixOS pieces, standards-core and the reusable workflow, and the rules everything in it follows.
+description: What nix-devops exports, from the secrets toolkit to the NixOS pieces, standards-core and the reusable workflow, and the rules everything in it follows.
 nav_title: Library
 order: 2
 tags: [reference, nix, lib]
-updated: 2026-12-02
+updated: 2026-12-16
 ---
 
 # Library reference
@@ -72,11 +72,38 @@ Conventions: [Python environment](conventions.md#python-environment).
 
 Conventions: [JavaScript](conventions.md#javascript).
 
+## Browser tests
+
+| Export | What it does |
+| --- | --- |
+| `lib.playwright.mkSuite { pkgs, label, name, workspace, root ? ".", include ? [ ], exclude ? [ ], config ? "playwright.config.ts", nodeModules ? null, nodejs ? …, playwright ? pkgs.playwright-test, browsers ? defaultBrowsers pkgs, strictVersion ? true }` | A project's Playwright suite as the command `<name>-e2e`. Its arguments go to `playwright test`. The suite's directory (`root` in `workspace`, a path), and any other paths it reads (`include`), are copied without `defaultExcludes` and `exclude`. The target's node_modules (`lib.node.modules`) are linked in with nixpkgs' Playwright in place of the locked copy. The suite runs in a writable copy (`E2E_WORK_DIR`, or a temporary directory), through a config that loads its own through `kit/wrap.mjs`. With `strictVersion`, a `package-lock.json` that locks another minor of `@playwright/test` is refused. `passthru`: `tree`, `modules`, `browsers`, `playwright`, `suiteName`. |
+| `lib.playwright.nixosModule` | `services.e2e.suites.<name> = { package, baseURL, resolve, block, grep ? "@prod", schedule ? "*:0/30", environmentFile, metricsDir, retentionDays ? 7, timeout, extraArgs, environment }`. A timer and a oneshot `e2e-<name>` per suite, run as the `e2e` user, hardened with the `chromium` profile. Each run holds a flock. It writes `/var/lib/e2e/<name>/runs/<time>/`, and `latest` and `latest-failure` point at runs. With `metricsDir`, the run writes `<name>.prom` in its state directory, and root copies it into `metricsDir` after each run (`ExecStopPost=+`). So `metricsDir` can be node_exporter's shared textfile directory, and the `e2e` user never owns it. |
+| `lib.playwright.kit` | The runner's side, in the suite's process. `wrap.mjs` lays the `E2E_*` settings over the suite's config. `summary.mjs` writes `summary.json`. `prometheus.mjs` writes `e2e_last_run_{timestamp_seconds,success,duration_seconds}` and `e2e_tests{project,result}`, each labelled `suite`. `github-summary.mjs` writes `summary.md` and appends it to the job summary. `resolve.cjs` is E2E_RESOLVE for Node. |
+| `lib.playwright.defaultBrowsers pkgs`, `lib.playwright.versionCheck { label, name, dir, playwright }`, `lib.playwright.lockedVersion dir`, `lib.playwright.defaultExcludes` | Chromium's headless shell with DejaVu and Liberation fonts, and nothing else (a headed run passes `browsers`). The version rule. The `@playwright/test` a directory's npm lock installs. The names never copied with a suite. |
+
+The variables, set by the runner or by a product's gate:
+
+| Variable | What it does |
+| --- | --- |
+| `E2E_MODE` | `ci`: the list, github, html, summary and github-summary reporters, and `forbidOnly`. `scheduled`: list, html, summary and prometheus. `dev`, or unset: the suite's own reporters. |
+| `E2E_BASE_URL` | The address the tests open, set on every project. |
+| `E2E_RESOLVE`, `E2E_BLOCK` | `host=address` pairs, and hosts never reached (above). |
+| `E2E_GREP` | A literal tag. The projects no other depends on run only the tests whose title has it. |
+| `E2E_OUTPUT_DIR` | `playwright-report/`, `test-results/`, `summary.json`, `summary.md`. |
+| `E2E_METRICS_DIR`, `E2E_SUITE_NAME` | Where `<suite>.prom` goes, and the `suite` label. |
+| `E2E_WORK_DIR` | The writable copy the suite runs in. |
+
+In CI, the composite action `.github/actions/playwright-report` follows the step that runs the suite. It uploads the report, the traces and the summary as an artifact. When a test failed, it also uploads `failures-<name>`, which check-report comments.
+
+Conventions: [Browser tests](conventions.md#browser-tests).
+
 ## Development shell
 
 | Export | What it does |
 | --- | --- |
 | `lib.ports.options { cfg, name, label, variable, bases, … }` | The `ports` option tree: `worktreeSalt`, `offset` (a hash of the name, 0 to 899), `base` and one derived port per entry of `bases`. `lib.ports.{offsetFor,seed,gitKindAt,parseEnvOffset,effectiveOffset,portsFor}` are the pure pieces. |
+| `lib.portLease.mk { pkgs, product, runtime, id, name, root, wants, span ? 100, strict ? false, strictVariable ? null, relaxable ? true, pins ? [ ], hints ? [ ], pinHints ? [ ], render ? [ ], noun ? "project", idField ? "id", holder ? … , probePath ? null }`, `lib.portLease.{tool,readyTool,wantArg}` | Ports leased at `devenv up` (python/port_lease.py): `hold { exec ? false, dryRun ? false }` is the holder process's shell, which claims each preferred port host-wide (an abstract unix socket on Linux, an flock elsewhere), moves past a taken one unless strict or pinned, writes `<runtime>/<product>/ports.json` and renders `render`'s templates (`@<KEY>_PORT@`, `@<IDFIELD>@`), and holds the claims until it stops; `ready` is the probe (a flock, no Python), `read KEY` a command substitution for a leased port, `command` `<product>-ports` (`[--json | KEY]`, `who PORT`, `--path`). A killed holder's claims go with it, and the next holder on the runtime drops the ports.json it left. `checks.lib-port-lease-run` runs it, twenty holders at once and two shells through `hold`. |
+| `lib.mailpit.command { pkgs, database, smtp, ui, pop3 ? null, extraArgs ? [ ], package ? pkgs.mailpit }`, `lib.mailpit.args` | Mailpit's command line for `processes.mailpit.exec`: `--database`, `--smtp`, `--listen`, and `--pop3` with `--pop3-auth-file` when `pop3 = { listen, authFile }`. Each value is shell expanded inside double quotes at start, so a port can be fixed, an environment variable or read from a lease; a double quote, a backtick or a newline in one is refused. devenv's `services.mailpit` takes its ports at evaluation only, so the products build the command here, and `checks.lib-mailpit-run` runs it against nixpkgs' Mailpit. |
 | `lib.ciMode { label, envPrefix }` | enterShell snippets for `<P>_NIX_CI`: `isCi`, `exports`, `unlessCi <shell>` and a one-line `banner` in CI. |
 | `lib.sources.command { pkgs, label, … }`, `lib.sources.module`, `lib.sources.check` | `<label>-sources enter [ROOT]`, shell entry's submodule checkout, `<label>-sources clone`, a scaffolder's first clone, `<label>-sources repair [ROOT]`, what it takes for Nix to read a project's flake when it cannot, and `<label>-sources pull [PATH…]`, what a product's update command does to the submodules: each onto the tip of its `.gitmodules` branch, *as* that local branch, not detached (python/sources.py). |
 | `lib.dbNocow { pkgs, label, strategy, server, pidFile ? … }` | `<label>-db-nocow {prepare,migrate}`: btrfs NOCOW for the database datadir (`strategy` `"datadir"` or `"parent"`, `server` `"cmdline"` or `"pidfile"`). |
@@ -89,7 +116,7 @@ Conventions: [Development shell](conventions.md#development-shell), [The develop
 
 | Export | What it does |
 | --- | --- |
-| `lib.nixos.hardening { readWritePaths ? [ ], profiles ? [ ], addressFamilies ? …, capabilities ? [ ], overrides ? { } }` | A unit's systemd sandbox: `.baseline` plus named `.profiles` (`jit`, `chromium`, `wkhtmltopdf`), each value a `mkDefault`, and no `UMask`. `.defaultAddressFamilies` is the default list. |
+| `lib.nixos.hardening { readWritePaths ? [ ], profiles ? [ ], addressFamilies ? …, capabilities ? [ ], overrides ? { } }` | A unit's systemd sandbox: `.baseline` plus named `.profiles` (`jit`, `chromium`, and `wkhtmltopdf`, `chromium` plus `chroot`), each value a `mkDefault`, and no `UMask`. `.defaultAddressFamilies` is the default list. |
 | `lib.nixos.migrate.options { what, dumpTool, where }` | The `migrate.{enable,snapshot,rollbackOnFailure,snapshotRetention}` options. |
 | `lib.nixos.migrate.script { pkgs, label, target, cfg, migrate, snapshotDir, extension, dump, verify, restore, … }` | A migrate unit's command: check, a private snapshot and its verification, the migration, rollback and the product's failure step, then retention (python/migrate.py). `.verifiers.{mysqldump,pgRestoreList}` verify the dumps; `.module` and `.modules` are the Python for in-process use; `.check` is the tests. |
 | `lib.nixos.unixSocket { user, group, sockets }` | `{ assertions, tmpfiles, directories }` for sockets that each live in a directory of their own (`.assertion` for one path). |
@@ -145,26 +172,41 @@ Conventions: [Tests](conventions.md#tests), [Repository files](conventions.md#re
 
 ## Standards
 
-standards-core (`standards/`, import `standards_core`) is the engine a product builds its standards tools on: managed files and their sync, profiles, the CI steps, policy and the fleet tools ([standards/DESIGN.md](https://github.com/Avunu/devops-nix/blob/main/standards/DESIGN.md)). The product supplies everything framework-specific through one `Product` object and owns the command line (`standards_core.cli.main(PRODUCT)`). It names no product: the `lib-standards-neutral` check greps for it.
+standards-core (`standards/`, import `standards_core`) is the engine a product builds its standards tools on: managed files and their sync, profiles, the CI steps, policy and the fleet tools ([standards/DESIGN.md](https://github.com/Avunu/nix-devops/blob/main/standards/DESIGN.md)). The product supplies everything framework-specific through one `Product` object and owns the command line (`standards_core.cli.main(PRODUCT)`). It names no product: the `lib-standards-neutral` check greps for it.
 
 | Export | What it does |
 | --- | --- |
-| `lib.standards.package { pkgs, python ? pkgs.python3, rev ? null }` | standards-core as a Python package (flit, jinja2, tomlkit, packaging, pyyaml). With `rev` (a product passes `inputs.devops-nix.rev`), the commit is written to `standards_core/_source.json`, which `standards_core.revision()` and the version-skew row read. |
-| `lib.standards.pins { pkgs, src, product, owner, input ? "devops-nix", pyprojects ? [ ] }` | The product's `standards-core-pins` check: `src`'s `flake.lock` locks `input` at the commit its tools' `pyproject.toml` (`py/**/pyproject.toml`, or `pyprojects`) names in `standards-core @ git+https://github.com/<owner>/<input>@<sha>#subdirectory=standards`, and every `<owner>/<input>/…@<sha>` under `.github/` uses the same commit (`python -m standards_core.testing.pins`). The product's CI runs the module with `--reachable https://github.com/<owner>/<input>`, which also requires the commit on `main` or a `v*` tag. |
+| `lib.standards.package { pkgs, python ? pkgs.python3, rev ? null }` | standards-core as a Python package (flit, jinja2, tomlkit, packaging, pyyaml). With `rev` (a product passes `inputs.nix-devops.rev`), the commit is written to `standards_core/_source.json`, which `standards_core.revision()` and the version-skew row read. |
+| `lib.standards.pins { pkgs, src, product, owner, input ? "nix-devops", pyprojects ? [ ] }` | The product's `standards-core-pins` check: `src`'s `flake.lock` locks `input` at the commit its tools' `pyproject.toml` (`py/**/pyproject.toml`, or `pyprojects`) names in `standards-core @ git+https://github.com/<owner>/<input>@<sha>#subdirectory=standards`, and every `<owner>/<input>/…@<sha>` under `.github/` uses the same commit (`python -m standards_core.testing.pins`). The product's CI runs the module with `--reachable https://github.com/<owner>/<input>`, which also requires the commit on `main` or a `v*` tag. |
 | `lib.standards.conformance { pkgs, product, package, module }` | `python -m standards_core.testing.conformance <module>` with the product's package: the product meets the core's contract (its static, render and CI parts). |
-| `lib.standards.check { pkgs, interpreters ? … }` | standards-core's own suite, against its two stub products, on every interpreter a preset names. |
+| `lib.standards.check { pkgs, interpreters ? … }` | standards-core's own suite, against its two stub products, on every interpreter a preset names, with git and shellcheck on PATH. |
 | `standards_core.testing` | `conformance`, `pins`, and `fakes` (a fake GitHub transport, an in-process CLI run, git in a throwaway repository, fake locks) for a product's own tests. |
 | `checks.<system>.lib-standards`, `checks.<system>.lib-standards-neutral` | The suite, and the grep that no product or organisation is named under `standards/`, in the `standards-*` actions, `lib/standards.nix` or these checks. |
 | `.github/actions/standards-install` | Installs the product's tools with `uv tool install` at the engine revision `flake.lock` pins (`install-spec` with `{owner}`, `{repo}`, `{rev}`), or from an `override` path; exports `<P>_EXPECT_REV` (and `<P>_ALLOW_SKEW=1` with `override`, `<P>_FETCH_TOKEN` with `fetch-token`). With `hardened: "true"`, for a job that can hold a GitHub App's key (GitHub-hosted Linux X64 only), it installs instead from the engine's committed `uv.lock` by hash (`source`, `project`, `git-sources`, `build-requirements`), only at revisions on each repository's protected default branch, with a pinned uv whose binary is checked by sha256, uv's own hashed CPython, no cache or configuration, and an empty environment; it refuses a job environment that could steer uv, git, gh, Python or TLS in later steps, and a git or gh that is not the image's. Outputs `rev`, `version`. |
 | `.github/actions/standards-pr-policy` | `<cli> policy --pr` from the pull request event: base branch, title and every commit. |
-| `.github/actions/standards-release-ff` | Moves the release branch: to a release tag (tags flow), or, with `bump`, after `<cli> ci bump --push` to an integration head whose required checks passed (post-merge-bump flow). Outputs `moved`, `bumped`, `sha`. |
+| `.github/actions/standards-release-ff` | Moves the release branch: to a release tag (tags flow), or, with `bump`, after `<cli> ci bump --push` to an integration head whose required checks passed (post-merge-bump flow). `version-scheme` and `tag-prefix` pass `--version-scheme` and `--tag-prefix` (empty: the checkout's `releases`). Outputs `moved`, `bumped`, `sha`. |
 | `.github/actions/standards-deps-automerge` | fetch-metadata (with the job's `github.token`, never the App's), then `<cli> ci automerge`: the product's decision table under the auto-merge safety rule, enabling auto-merge only while the head the run is for (`head-sha`, when the CLI takes it) is the pull request's head, and turning it off when the verdict labels the pull request for review. Output `result`. |
 | `.github/actions/standards-update-branches` | `<cli> ci update-branches`: bot pull requests behind the integration branch brought up to date. Output `updated`. |
 | `.github/actions/standards-fleet-audit` | `<cli> repo audit --all --fleet …` into the job summary, with one scorecard issue per repository when `issue-repo` is set. |
 
 Every action names the product's command through its `cli` input, passes its inputs through `env:`, pins each `uses:` by SHA, and has a `working-directory` input where it reads the checkout (`standards-update-branches` reads none). The job graph stays in each product: these are composite actions, not reusable workflows. `.github/workflows/selftest-standards.yml` runs them on the stub product on every pull request that touches `standards/` or an action, and proves `uv tool install` of a product from a git URL, a path and an override (`standards/tests/test_install.py`).
 
-A product depends on standards-core two ways, both at one commit: `"standards-core @ git+https://github.com/<owner>/devops-nix@<sha>#subdirectory=standards"` in its tools' `[project].dependencies`, which `uv tool install` resolves with no Nix, and `lib.standards.package { inherit pkgs python; rev = inputs.devops-nix.rev; }` in its Nix package. `lib.standards.pins` keeps those and the actions' `@<sha>` equal.
+A product depends on standards-core two ways, both at one commit: `"standards-core @ git+https://github.com/<owner>/nix-devops@<sha>#subdirectory=standards"` in its tools' `[project].dependencies`, which `uv tool install` resolves with no Nix, and `lib.standards.package { inherit pkgs python; rev = inputs.nix-devops.rev; }` in its Nix package. `lib.standards.pins` keeps those and the actions' `@<sha>` equal.
+
+Fleet rollout of an engine release is release-driven: the engine's rollout workflow runs `<cli> repo rollout --emit-patch DIR --base <sha> --tag-sha <sha>` with no token (it writes a patch and `meta.json`, and pushes nothing), then `<cli> ci verify-rollout-patch` with the tag's own tools before it mints one: the patch must be the tag's render of the base plus the locked engine, or it is held for review or rejected. Run by hand, `<cli> repo rollout --to vX.Y.Z` uses the same branch, `standards/<engine>`, and leaves it alone while it carries someone else's commits. A product supplies its lock-file rules (`ci.rollout_lock_paths`, `ci.rollout_lock_rules`) and its pre-update edit (`sync.rollout_prepare`); see DESIGN §16.B.
+
+### Optional core modules
+
+The core also ships whole modules a product may take or leave: their managed files, templates, parameters and handlers. A product opts in by listing the module in both `Modules.names` and `Modules.core_optional`, and by declaring it in its `modules.schema.json` (at least `enable`). A product that does not opt in sees nothing of it. A product that opts in may not manage one of the module's paths itself: its manifest refuses to load, and conformance reports it.
+
+**`claude-code`** (off by default). Claude Code's PreToolUse hook, which runs the repository's prek hooks before a `git commit`. prek runs on `git commit` only in a clone where someone ran `prek install`, so without it a Claude Code session in a fresh clone commits what CI's lint then refuses. While the module is on and `.pre-commit-config.yaml` is live (the product renders it, or the repository tracks its own when the product renders none), sync manages:
+
+| File | How |
+| --- | --- |
+| `.claude/hooks/prek-pre-commit.sh` | Whole and executable. It finds `git commit` in a Bash command (through `-C`, `cd`, chains and subshells; not `commit-tree`, quoted text, comments or here-document bodies), runs prek over the files the commit could include and the commit-msg hooks over a message given in the command, and blocks the command (exit 2) with prek's output when they fail, whatever `--no-verify` says. A hook that rewrites an untracked file, which prek misses, is a failure too. prek comes from the dev shell: PATH (with the product's command beside it), `direnv exec`, or `nix develop --no-pure-eval`. Without any of them the commit runs, with a warning. `--parse --command '…'` prints what it would check. |
+| `.claude/settings.json` | Merged. Only the hook group whose command runs the script is the module's: the repository's own hooks, permissions and other settings stay its own. Turning the module off removes the group, and deletes the file when nothing else was in it. |
+
+Parameters: `claude-code.enable` and `claude-code.timeout` (600 seconds: the first run in a clone installs the hook environments and may enter the dev shell; past the timeout the command runs unchecked). `--check` reports a copy of the script without its executable bit as drift, and sync sets it. The module has no `.gitignore` entry of its own: each product adds `/.claude/settings.local.json` (each developer's own Claude Code settings) to its own `.gitignore` block while the module is on, from the module's `claude_code.gitignore` template value.
 
 Conventions: [Standards](conventions.md#standards).
 
@@ -173,7 +215,7 @@ Conventions: [Standards](conventions.md#standards).
 Everything in this repository follows these rules.
 
 1.  **No product names in code.** The base never says Frappe or Odoo. Each product passes in its option paths, environment prefix, package names, log prefixes and command names.
-2.  **Uniform names over unchanged names.** Where the products name the same thing differently, both move to the name in the [conventions](conventions.md), with an alias that warns until the product's next major release ([Renames and the 1.x line](conventions.md#renames-and-the-1x-line)).
+2.  **Uniform names over unchanged names.** Where the products name the same thing differently, both move to the name in the [conventions](conventions.md), with an alias that warns for one deprecation window, then is refused ([Renames and the rolling channel](conventions.md#renames-and-the-rolling-channel)).
 3.  **A small lock.** The base's own inputs are nixpkgs and flake-parts, and consumers `follows` both. Heavier dependencies (agenix-shell, pyproject-nix, uv2nix, pnpm2nix) are taken as arguments from the product, never as inputs here.
 4.  **Python versions follow from where the code runs.** See [Python versions](#python-versions).
 5.  **Logic is Python, glue is bash.** Anything that parses data, handles dates, JSON or more than a few flags, keeps an exit-code table or prompts is Python. Bash is kept for thin glue, built with `writeShellApplication` so shellcheck runs on it.

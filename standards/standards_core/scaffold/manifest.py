@@ -4,9 +4,9 @@ A fragment is a JSON object ``{"$comment"?, "entries"?, "retire"?, "floors"?}``:
 
 ``entries``
     managed files, each ``{path, strategy, module, when, template, uses, overridable,
-    header, header_note, local_regions, handler, command, relock_when, floors, phase}``
-    and, for ``sentinel`` entries, ``{block, seed_template, anchor, comment, absorb,
-    claims}`` (below);
+    header, header_note, local_regions, handler, command, relock_when, floors, phase,
+    executable}`` and, for ``sentinel`` entries, ``{block, seed_template, anchor,
+    comment, absorb, claims}`` (below);
 ``retire``
     files sync deletes and ``--check`` reports as ``legacy file``, each ``{paths, rule,
     module, with?, when?, contains?, except?, unmanaged?, only_section?, only_sections?,
@@ -28,6 +28,8 @@ expression over the template context. ``uses`` names the profile values the entr
 reads; an ``org.*`` value suffixed ``?`` is optional, any other ``org.*`` value must be
 set while the entry is live. ``overridable`` lets an org profile replace the template.
 ``phase`` is ``a`` for the files sync writes before locking the flake, else ``b``.
+``executable`` (a ``whole`` file only) makes sync set the file's executable bits
+wherever it has read bits, and ``--check`` report a copy without them as drift.
 
 ``(path, block)`` is unique across fragments: two ``sentinel`` entries may share a path
 with different blocks, and any other path appears once. A duplicate is a
@@ -40,11 +42,12 @@ import json
 import re
 from dataclasses import dataclass
 from functools import cache
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from standards_core.common.data import product_roots
 from standards_core.common.report import ConfigError
-from standards_core.product import CORE_HEADER_KINDS, header_kind
+from standards_core.product import CORE_HEADER_KINDS, core_data_root, header_kind
 from standards_core.scaffold.globs import ManifestError, expand_braces
 
 if TYPE_CHECKING:
@@ -75,6 +78,7 @@ ENTRY_KEYS = {
     "relock_when",
     "floors",
     "phase",
+    "executable",
     "block",
     "seed_template",
     "anchor",
@@ -124,6 +128,7 @@ class Entry:
     relock_when: tuple[str, ...] = ()
     floors: str | None = None
     phase: str = "b"
+    executable: bool = False
     block: str | None = None
     seed_template: str | None = None
     anchor: str | None = None
@@ -236,6 +241,8 @@ def _entry(product: Product, raw: Any, fragment: str) -> Entry:
         raise ManifestError(f"{where}: unknown header {header!r}")
     if strategy in ("whole", "sentinel") and not raw.get("template"):
         raise ManifestError(f"{where}: a {strategy} entry needs a template")
+    if raw.get("executable") and strategy != "whole":
+        raise ManifestError(f"{where}: only a whole file can be executable")
     if raw.get("local_regions"):
         kind = header_kind(product, header)
         if strategy != "whole" or kind is None or kind.leader not in ("#", "//"):
@@ -271,6 +278,7 @@ def _entry(product: Product, raw: Any, fragment: str) -> Entry:
         relock_when=_strings(raw.get("relock_when", []), where, "relock_when"),
         floors=floors,
         phase=phase,
+        executable=bool(raw.get("executable", False)),
         block=raw.get("block"),
         seed_template=raw.get("seed_template"),
         anchor=raw.get("anchor"),
@@ -358,13 +366,33 @@ def parse(product: Product, fragments: dict[str, Any]) -> Manifest:
     return Manifest(tuple(entries), tuple(retire), floors)
 
 
+def _core_fragment(path: Path) -> bool:
+    """Whether ``path`` is one of the core's own fragments (``standards_core/data``)."""
+    core = Path(str(core_data_root())) / "manifest.d"
+    return path.parent == core.resolve()
+
+
 @cache
 def load(product: Product) -> Manifest:
-    """The product's manifest: every ``manifest.d/*.json`` in its data roots."""
+    """The product's manifest: every ``manifest.d/*.json`` in its data roots.
+
+    The core's own fragments are the optional core modules' (``<module>.json``, DESIGN
+    §4.2): each is loaded only for a product that opts into its module
+    (``Modules.core_optional``), and such a product may not ship a fragment of the same
+    name, which would replace the module's files unseen."""
+    opted = {f"{m}.json": m for m in product.modules.core_optional}
     fragments = {}
     for name, path in product_roots(product).listdir("manifest.d").items():
         if not name.endswith(".json") or not path.is_file():
             continue
+        if _core_fragment(path):
+            if name not in opted:
+                continue
+        elif name in opted:
+            raise ManifestError(
+                f"manifest.d/{name} is the optional core module {opted[name]}'s"
+                " fragment, which the product opts into: rename the product's fragment"
+            )
         try:
             fragments[name] = json.loads(path.read_text())
         except ValueError as e:

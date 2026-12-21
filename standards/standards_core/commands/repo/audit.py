@@ -48,7 +48,7 @@ from standards_core.ci import conventional
 from standards_core.commands import help_text
 from standards_core.commands.repo import apply as apply_cmd
 from standards_core.commands.repo import targets
-from standards_core.common import flakelock, github, repo_policy
+from standards_core.common import config, flakelock, github, repo_policy
 from standards_core.common.github import GitHubError
 from standards_core.common.report import CLEAN, DRIFT, ConfigError, StandardsError
 
@@ -262,6 +262,10 @@ def _days_since(stamp: str | None) -> float:
     if not stamp:
         return 0.0
     when = dt.datetime.fromisoformat(stamp)
+    if when.tzinfo is None:
+        # GitHub's stamps carry Z; one without a zone is read as UTC, not
+        # subtracted from an aware now (TypeError).
+        when = when.replace(tzinfo=dt.UTC)
     return (dt.datetime.now(dt.UTC) - when).total_seconds() / 86400
 
 
@@ -472,6 +476,14 @@ def _profile_notes(a: Audit, lock: dict) -> list[str]:
     if not prof or not src.startswith("github:"):
         return []
     plocked = prof[1].get("locked") or {}
+    to = config.per_major_ref(src)
+    if to is not None:
+        return [
+            (
+                f"standards profile on a per-major branch ({src}): per-major profile"
+                f" branches are retired and stop moving; follow /release: {to}"
+            )
+        ]
     parts = src.removeprefix("github:").split("/")
     ref = "/".join(parts[2:]) or "HEAD"
     head = github.get_or_none(f"repos/{parts[0]}/{parts[1]}/commits/{ref}") or {}

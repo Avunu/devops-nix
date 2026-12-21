@@ -205,11 +205,20 @@ def _environment(product: Product, loader: jinja2.BaseLoader) -> jinja2.Environm
 
 @cache
 def environment(product: Product) -> jinja2.Environment:
-    """The product's templates' environment: each root's ``templates/``, product first."""
-    dirs = [Path(root) / "templates" for root in product.roots]
-    loaders: list[jinja2.BaseLoader] = [
-        jinja2.FileSystemLoader(str(d)) for d in dirs if d.is_dir()
-    ]
+    """The product's templates' environment: the product's ``templates/``, then the
+    core's ``templates/<module>/`` of each optional core module it opts into (DESIGN
+    §4.2), under that ``<module>/`` prefix."""
+    own, core = (Path(root) / "templates" for root in product.roots)
+    loaders: list[jinja2.BaseLoader] = []
+    if own.is_dir():
+        loaders.append(jinja2.FileSystemLoader(str(own)))
+    optional = {
+        m: jinja2.FileSystemLoader(str(core / m))
+        for m in product.modules.core_optional
+        if (core / m).is_dir()
+    }
+    if optional:
+        loaders.append(jinja2.PrefixLoader(optional))
     return _environment(product, jinja2.ChoiceLoader(loaders))
 
 

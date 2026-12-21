@@ -6,7 +6,7 @@
 self.lib.checks.dependabot {
   inherit pkgs;
   src = self;
-  product = "devops-nix";
+  product = "nix-devops";
   development = [
     { ecosystem = "nix"; }
     { ecosystem = "pre-commit"; }

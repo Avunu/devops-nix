@@ -26,7 +26,10 @@ would leave (``sha``).
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
+import re
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -168,6 +171,16 @@ def wait_checks(
         waited += step
 
 
+# The derived yarn.lock (DESIGN §8.2): pnpm-to-yarn writes it beside a pnpm-lock.yaml, and its
+# marker names that lock's sha256. The release branch of a pnpm app carries it on top of the
+# tag, in one commit that adds only this file.
+PNPM_LOCK = "pnpm-lock.yaml"
+YARN_LOCK = "yarn.lock"
+DERIVED_MARKER = re.compile(
+    r"^# derived-from: pnpm-lock\.yaml sha256=([0-9a-f]{64})$", re.MULTILINE
+)
+
+
 @dataclass
 class FastForward:
     repo: str
@@ -188,6 +201,11 @@ class FastForward:
     calls: list[str] = field(default_factory=list)
     # "true", "pending" or "false" once run
     moved: str = "false"
+    # the tags flow's derived yarn.lock (pnpm-to-yarn's text for the tag's pnpm-lock.yaml):
+    # given, the branch moves to a commit on the tag that adds it, not to the tag itself
+    yarn_lock: str = ""
+    # the derived commit, once written: the sha the branch must then equal
+    derived: str = ""
 
     def _write(self, method: str, endpoint: str, body: dict) -> None:
         self.calls.append(f"{method} {endpoint} {json.dumps(body, sort_keys=True)}")
@@ -195,6 +213,119 @@ class FastForward:
             print(f"dry run: {method} {endpoint} {json.dumps(body, sort_keys=True)}")
             return
         github.request(method, endpoint, body)
+
+    def _create(self, endpoint: str, body: dict) -> dict:
+        """A POST whose answer the next write needs; a dry run answers with a placeholder."""
+        self.calls.append(f"POST {endpoint} {json.dumps(body, sort_keys=True)}")
+        if self.dry_run:
+            print(f"dry run: POST {endpoint} {json.dumps(body, sort_keys=True)}")
+            return {"sha": "0" * 40}
+        return github.request("POST", endpoint, body)
+
+    def _file_bytes(self, tree: str, path: str) -> bytes | None:
+        """The bytes of the blob at path in tree (a tree sha), None when it has no such file."""
+        entries = github.get(f"repos/{self.repo}/git/trees/{tree}").get("tree") or []
+        entry = next(
+            (e for e in entries if e.get("path") == path and e.get("type") == "blob"),
+            None,
+        )
+        if entry is None:
+            return None
+        blob = github.get(f"repos/{self.repo}/git/blobs/{entry['sha']}")
+        return base64.b64decode(blob["content"])
+
+    def _branch_head(self) -> str:
+        endpoint = f"repos/{self.repo}/git/ref/heads/{self.branch}"
+        return ((github.get_or_none(endpoint) or {}).get("object") or {}).get("sha", "")
+
+    def derived_commit(self) -> str | None:
+        """Write the commit that adds the derived yarn.lock to the tag and return its sha.
+
+        Its tree is the tag's tree plus yarn.lock; its parents are the tag and, unless the
+        branch's head is already an ancestor of the tag, that head, so the PATCH that moves
+        the branch to it is a fast-forward at every release. None, with the reason printed,
+        when the tag is not sha or the yarn.lock is not derived from the tag's pnpm-lock.yaml.
+        """
+        tagged = self.peeled(self.tag)
+        if not tagged or tagged != self.sha:
+            error(
+                f"{self.sha[:12]} is not {self.tag}'s commit"
+                f" ({tagged[:12] or '(missing)'}): the derived yarn.lock goes on the tag"
+            )
+            return None
+        tree = github.get(f"repos/{self.repo}/git/commits/{tagged}")["tree"]["sha"]
+        pnpm = self._file_bytes(tree, PNPM_LOCK)
+        if pnpm is None:
+            error(f"{self.tag} has no {PNPM_LOCK}: there is no yarn.lock to derive")
+            return None
+        marker = DERIVED_MARKER.search(self.yarn_lock)
+        if marker is None or marker.group(1) != hashlib.sha256(pnpm).hexdigest():
+            error(
+                f"the yarn.lock is not derived from {self.tag}'s {PNPM_LOCK}: its"
+                " derived-from marker must name that lock's sha256"
+            )
+            return None
+        head = self._branch_head()
+        blob = self._create(
+            f"repos/{self.repo}/git/blobs",
+            {
+                "content": base64.b64encode(self.yarn_lock.encode("utf-8")).decode(),
+                "encoding": "base64",
+            },
+        )["sha"]
+        new_tree = self._create(
+            f"repos/{self.repo}/git/trees",
+            {
+                "base_tree": tree,
+                "tree": [
+                    {"path": YARN_LOCK, "mode": "100644", "type": "blob", "sha": blob}
+                ],
+            },
+        )["sha"]
+        parents = [tagged]
+        if head and head != tagged and not self._is_ancestor(head, tagged):
+            parents.append(head)
+        commit = self._create(
+            f"repos/{self.repo}/git/commits",
+            {
+                "message": f"chore(release): derive {YARN_LOCK} from {PNPM_LOCK} for {self.tag}",
+                "tree": new_tree,
+                "parents": parents,
+            },
+        )["sha"]
+        return commit
+
+    def _is_ancestor(self, older: str, newer: str) -> bool:
+        if self.dry_run:
+            return False
+        status = github.get(f"repos/{self.repo}/compare/{older}...{newer}").get(
+            "status"
+        )
+        return status in ("ahead", "identical")
+
+    def derived_ok(self, head: str, tagged: str) -> bool:
+        """D8 for the derived commit: the branch is at it, and it differs from the tag in
+        yarn.lock alone."""
+        if not head or head != self.derived:
+            error(
+                f"{self.branch} is at {head[:12] or '(missing)'}, not the derived commit"
+                f" {self.derived[:12]} (D8)"
+            )
+            return False
+        if self.dry_run:
+            return True
+        files = (
+            github.get(f"repos/{self.repo}/compare/{tagged}...{head}").get("files")
+            or []
+        )
+        names = sorted(f.get("filename", "") for f in files)
+        if names not in ([], [YARN_LOCK]):
+            error(
+                f"{head[:12]} changes {', '.join(names)} beside {self.tag}: the derived"
+                f" commit may only change {YARN_LOCK} (D8)"
+            )
+            return False
+        return True
 
     def peeled(self, tag: str) -> str:
         obj = (github.get(f"repos/{self.repo}/git/ref/tags/{tag}") or {}).get(
@@ -277,6 +408,9 @@ class FastForward:
         return None
 
     def run(self) -> int:
+        if self.yarn_lock and not self.tag:
+            error("--yarn-lock needs --tag: the derived commit sits on the release tag")
+            return 1
         if not self.scheme_ok():
             return 1
         ready = self.checks_ok()
@@ -285,6 +419,12 @@ class FastForward:
             return 0
         if not ready:
             return 1
+        if self.yarn_lock:
+            commit = self.derived_commit()
+            if commit is None:
+                return 1
+            self.derived = commit
+            self.sha = commit
         failed = self._move()
         if failed is not None:
             return failed
@@ -297,14 +437,19 @@ class FastForward:
             )
         if self.tag:
             tagged = self.peeled(self.tag)
-            if not head or head != tagged:
-                error(
-                    f"{self.branch} is at {head[:12] or '(missing)'} but {self.tag} is"
-                    f" {tagged[:12] or '(missing)'}: the release branch must equal the"
-                    " newest release tag (D8)"
-                )
-                return 1
-            print(f"{self.branch} = {self.tag} = {head}")
+            if self.derived:
+                if not self.derived_ok(head, tagged):
+                    return 1
+                print(f"{self.branch} = {self.tag} + {YARN_LOCK} = {head}")
+            else:
+                if not head or head != tagged:
+                    error(
+                        f"{self.branch} is at {head[:12] or '(missing)'} but {self.tag} is"
+                        f" {tagged[:12] or '(missing)'}: the release branch must equal the"
+                        " newest release tag (D8)"
+                    )
+                    return 1
+                print(f"{self.branch} = {self.tag} = {head}")
         else:
             if head != self.sha:
                 error(

@@ -180,10 +180,12 @@ class StubMajor:
 
 # --- CI: the auto-merge decision table and the labels ---------------------------------
 
-# A framework product's table, with neutral names: the engine pin and the docs and pilot
-# actions are reviewed, grouped actions and minor/patch package updates merge, a nix bump
-# waits for its relock (or is closed when it moves a rollout input).
+# A framework product's table, with neutral names: a PR that moves only engine pins is
+# closed, an engine pin among other actions and the docs and pilot actions are reviewed,
+# grouped actions and minor/patch package updates merge, a nix bump waits for its relock
+# (or is closed when it moves a rollout input).
 DECISION_TABLE = (
+    DecisionRule("github_actions", "close", names=("$engine",), every_name=True),
     DecisionRule("github_actions", "review", names=("$engine",), sticky=True),
     DecisionRule("github_actions", "review", groups=("docs-actions", "pilot")),
     DecisionRule(

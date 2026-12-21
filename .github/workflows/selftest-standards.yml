@@ -6,8 +6,10 @@ name: selftest-standards
 #   actions   standards-install (override) of standards/tests/stubs/stub, then
 #             standards-pr-policy on this pull request (this repository's own rules,
 #             `major-free`), standards-release-ff as a dry run against a throwaway
-#             branch, `stub-nix ci verdict` on recorded fetch-metadata cases, and
-#             standards-update-branches against a branch no pull request targets
+#             branch (again with version-scheme and tag-prefix named, and a bad
+#             version-scheme refused), `stub-nix ci verdict` on recorded
+#             fetch-metadata cases, and standards-update-branches against a branch
+#             no pull request targets
 #   install   `uv tool install` of a product built on standards-core from a git URL, a
 #             path and an override (standards/tests/test_install.py)
 #   hardened  standards-install's hardened mode as a product's key-holding job runs it:
@@ -125,6 +127,46 @@ jobs:
           [ "$MOVED" = true ] || { echo "::error::moved is '$MOVED'"; exit 1; }
           [ "$SHA" = "$WANT" ] || { echo "::error::sha is '$SHA', not $WANT"; exit 1; }
 
+      # The same move with the scheme and the prefix named, as a product's own release
+      # passes them.
+      - id: release-named
+        uses: ./.github/actions/standards-release-ff
+        with:
+          cli: stub-nix
+          release-branch: standards-selftest/throwaway-${{ github.run_id }}
+          sha: ${{ steps.target.outputs.sha }}
+          tag: ${{ steps.target.outputs.tag }}
+          version-scheme: semver
+          tag-prefix: v
+          token: ${{ github.token }}
+          dry-run: "true"
+          working-directory: ${{ steps.target.outputs.checkout }}
+
+      - name: The named scheme and prefix would have moved the branch
+        env:
+          MOVED: ${{ steps.release-named.outputs.moved }}
+        run: |
+          [ "$MOVED" = true ] || { echo "::error::moved is '$MOVED'"; exit 1; }
+
+      - id: release-bad-scheme
+        continue-on-error: true
+        uses: ./.github/actions/standards-release-ff
+        with:
+          cli: stub-nix
+          release-branch: standards-selftest/throwaway-${{ github.run_id }}
+          sha: ${{ steps.target.outputs.sha }}
+          tag: ${{ steps.target.outputs.tag }}
+          version-scheme: semver;true
+          token: ${{ github.token }}
+          dry-run: "true"
+          working-directory: ${{ steps.target.outputs.checkout }}
+
+      - name: A version-scheme that is not a scheme name is refused
+        env:
+          OUTCOME: ${{ steps.release-bad-scheme.outcome }}
+        run: |
+          [ "$OUTCOME" = failure ] || { echo "::error::the move with version-scheme 'semver;true' was '$OUTCOME'"; exit 1; }
+
       # Recorded fetch-metadata outputs and the stub's decision table (the framework
       # product's, with neutral names): expected verdict, then the step's arguments.
       - name: ci verdict
@@ -144,7 +186,9 @@ jobs:
             fi
           done <<'EOF'
           auto|--ecosystem github_actions --dependency-names actions/checkout
-          review|--ecosystem github_actions --dependency-names example/stub-nix --engine-repo example/stub-nix
+          close|--ecosystem github_actions --dependency-names example/stub-nix --engine-repo example/stub-nix
+          close|--ecosystem github_actions --dependency-names example/stub-nix/.github/workflows/check.yml --engine-repo example/stub-nix
+          review|--ecosystem github_actions --dependency-names example/stub-nix,actions/checkout --engine-repo example/stub-nix
           auto|--ecosystem github_actions --dependency-group actions --dependency-names a/b,c/d
           review|--ecosystem github_actions --dependency-group pilot --dependency-names example/pilot-x
           review|--ecosystem github_actions --dependency-names foo/docs-action --param 'docs-patterns=["foo/docs-*"]'
@@ -209,7 +253,7 @@ jobs:
           persist-credentials: false
 
       # odoo-nix v2.8.1's merge commit: its py/odoo_nix_tools/uv.lock takes standards-core
-      # from python-devops-nix by git, so both the hashed and the git paths run.
+      # from nix-devops by git, so both the hashed and the git paths run.
       # 929e392 is the head of odoo-nix#169, closed without merging: git fetch serves it
       # (refs/pull/169/head), but it is not on odoo-nix's main.
       - name: Checkouts that lock odoo-nix, from Avunu, from elsewhere, and off main
@@ -239,7 +283,7 @@ jobs:
           hardened: "true"
           source: Avunu/odoo-nix
           project: py/odoo_nix_tools
-          git-sources: Avunu/python-devops-nix
+          git-sources: Avunu/nix-devops Avunu/python-devops-nix
           working-directory: ${{ runner.temp }}/lock-Avunu
 
       - name: The hash-locked tools
@@ -276,7 +320,7 @@ jobs:
           hardened: "true"
           source: Avunu/odoo-nix
           project: py/odoo_nix_tools
-          git-sources: Avunu/python-devops-nix
+          git-sources: Avunu/nix-devops Avunu/python-devops-nix
           working-directory: ${{ runner.temp }}/lock-someone-else
 
       - name: A lock from another repository is refused
@@ -296,7 +340,7 @@ jobs:
           hardened: "true"
           source: Avunu/odoo-nix
           project: py/odoo_nix_tools
-          git-sources: Avunu/python-devops-nix
+          git-sources: Avunu/nix-devops Avunu/python-devops-nix
           working-directory: ${{ runner.temp }}/lock-unmerged
 
       - name: A commit that is not on the source's default branch is refused
@@ -319,7 +363,7 @@ jobs:
           hardened: "true"
           source: Avunu/odoo-nix
           project: py/odoo_nix_tools
-          git-sources: Avunu/python-devops-nix
+          git-sources: Avunu/nix-devops Avunu/python-devops-nix
           working-directory: ${{ runner.temp }}/lock-Avunu
 
       - name: GH_HOST in the job's environment is refused
@@ -352,7 +396,7 @@ jobs:
           hardened: "true"
           source: Avunu/odoo-nix
           project: py/odoo_nix_tools
-          git-sources: Avunu/python-devops-nix
+          git-sources: Avunu/nix-devops Avunu/python-devops-nix
           working-directory: ${{ runner.temp }}/lock-Avunu
 
       - name: A uv in the tool cache that is not the pinned binary is refused

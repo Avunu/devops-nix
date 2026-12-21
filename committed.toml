@@ -3,11 +3,13 @@
 # copy at its root, where committed reads it, and lib.checks.sharedConfig compares
 # that copy with this one (docs/conventions.md, Repository files).
 #
-# Conventional commits: `fix:` makes a patch release, `feat:` a minor one. The
-# products' pr-policy refuses `!` and BREAKING CHANGE: a major release is a
-# deliberate `Release-As: <N>.0.0` footer. This repository releases with
-# release-please from v1.0.0 (docs/releases.md) and has no pr-policy job; its own
-# commits use these types and scopes, and mark a breaking change with `!`.
+# Conventional commits: `fix:` makes a patch release, `feat:` a minor one, and a
+# breaking change (`!` after the type, with a BREAKING CHANGE footer) a major one.
+# Every repository follows one rolling release channel: a major needs no new branch
+# or profile range, and a rename warns for a deprecation window before it is
+# refused (docs/conventions.md, Renames and the rolling channel). This repository
+# releases with release-please from v1.0.0 (docs/releases.md) and has no pr-policy
+# job; its own commits use these types and scopes.
 style = "conventional"
 allowed_types = [
   "build",

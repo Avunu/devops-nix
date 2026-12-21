@@ -2,7 +2,8 @@
 # profile lets its kind of program run. The programs are the ones the products
 # start from their units: Python with a ctypes callback (libffi closures,
 # which cffi users such as pyvips and cairocffi also make), Node (frappe-nix's
-# socketio), headless Chromium and wkhtmltopdf (frappe-nix's PDFs), each with
+# socketio), headless Chromium and wkhtmltopdf, which is pdfkiln driving
+# Chromium (frappe-nix's PDFs), each with
 # the flags the products give it.
 { self, pkgs }:
 let
@@ -113,7 +114,9 @@ in
         profiles = [ "chromium" ];
       };
       harden-wkhtmltopdf = unit {
-        script = "${lib.getExe pkgs.wkhtmltopdf} ${html} ${state}/wkhtmltopdf.pdf";
+        script = "${
+          lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.pdfkiln
+        } ${html} ${state}/wkhtmltopdf.pdf";
         profiles = [ "wkhtmltopdf" ];
       };
       # A unit that still runs as root names the capabilities it keeps.

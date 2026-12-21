@@ -124,7 +124,7 @@ class TestDefaults(unittest.TestCase):
             KIT.identity.config_paths, ("pyproject.toml", "kit/pyproject.toml")
         )
         self.assertEqual(STUB.engine.version_file, "version.txt")
-        self.assertEqual(STUB.engine.base_input, "devops-nix")
+        self.assertEqual(STUB.engine.base_input, "nix-devops")
         self.assertEqual(STUB.rollout_inputs, ("stub-nix", "standards-profile"))
         self.assertEqual(STUB.ci.gates, ("pr-policy", "lint", "test"))
         self.assertEqual(STUB.ci.check_context.format(gate="lint"), "ci / lint")
@@ -170,7 +170,9 @@ class TestDefaults(unittest.TestCase):
         self.assertEqual(api.header_kind(md, "md"), HeaderKind("<!--", "-->"))
 
     def test_first_opt_in_message_formats(self):
-        text = api.FIRST_OPT_IN_MESSAGE.format(path="p", name="n", hint="h", diff="d")
+        text = api.FIRST_OPT_IN_MESSAGE.format(
+            path="p", name="n", noun="checkout", hint="h", diff="d"
+        )
         self.assertTrue(text.startswith("p is the checkout's own"))
         self.assertTrue(text.endswith("The replacement:\nd"))
 
@@ -302,7 +304,7 @@ class TestPostInitRules(unittest.TestCase):
         self.refused(
             "does not start with --", ci=CiConfig(arg_aliases={"old": "--new"})
         )
-        for value in ("new", "--param  x", "--set a b", "--Bad", "-x"):
+        for value in ("new", "--param  x", "--set a b", "--set a=b", "--Bad", "-x"):
             with self.subTest(value=value):
                 self.refused(
                     "ci.arg_aliases", ci=CiConfig(arg_aliases={"--old": value})
@@ -313,6 +315,7 @@ class TestPostInitRules(unittest.TestCase):
                     "--a": "--b",
                     "--c": "--param docs-patterns",
                     "--d": "--set x",
+                    "--e": "--dispatch-after assets.yml",
                 }
             )
         )

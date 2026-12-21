@@ -8,7 +8,7 @@ let
   inherit (pkgs) lib;
   checks = self.lib.checks.mk {
     inherit pkgs;
-    product = "devops-nix";
+    product = "nix-devops";
   };
   lockgraph = import ../lib/node/lockgraph.nix { inherit pkgs; };
   command = self.lib.node.pnpmToYarn { inherit pkgs; };

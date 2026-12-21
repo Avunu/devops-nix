@@ -1,0 +1,5 @@
+{
+  "name": "playwright-fixture-suite",
+  "private": true,
+  "type": "module"
+}

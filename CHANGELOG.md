@@ -1,5 +1,86 @@
 # Changelog
 
+## [1.18.0](https://github.com/Avunu/nix-devops/compare/v1.17.1...v1.18.0) (2026-12-21)
+
+
+### Features
+
+* **standards:** rename devops-nix to nix-devops, accepting the old names ([#152](https://github.com/Avunu/nix-devops/issues/152)) ([b9acd3b](https://github.com/Avunu/nix-devops/commit/b9acd3b41f668b296f131490545a48ad18c611b4))
+
+
+### Bug Fixes
+
+* **standards:** reference pdfkiln explicitly instead of overlaying wkhtmltopdf ([#150](https://github.com/Avunu/nix-devops/issues/150)) ([cb223c6](https://github.com/Avunu/nix-devops/commit/cb223c620f62b305ebd5dcafb44d4078c54604f8))
+
+## [1.17.1](https://github.com/Avunu/devops-nix/compare/v1.17.0...v1.17.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **standards:** map pkgs.wkhtmltopdf to pdfkiln with an overlay ([#148](https://github.com/Avunu/devops-nix/issues/148)) ([1634796](https://github.com/Avunu/devops-nix/commit/16347963ac8ee52fdfaea4a728108545e47b0269))
+
+## [1.17.0](https://github.com/Avunu/devops-nix/compare/v1.16.0...v1.17.0) (2026-12-18)
+
+
+### Features
+
+* **standards:** fast-forward the release branch to a derived yarn.lock ([#144](https://github.com/Avunu/devops-nix/issues/144)) ([6273d7e](https://github.com/Avunu/devops-nix/commit/6273d7ebb3e3ff2d85702cd58dfd44079ea03d98))
+
+
+### Bug Fixes
+
+* **standards:** let clean integration merges through repo rollout's foreign-commit check ([#143](https://github.com/Avunu/devops-nix/issues/143)) ([987deb7](https://github.com/Avunu/devops-nix/commit/987deb7ac3316214a6fc613c56baddbb151b8c2c))
+* **standards:** read a zone-less stamp as UTC in repo audit's run ages ([#141](https://github.com/Avunu/devops-nix/issues/141)) ([30a30a9](https://github.com/Avunu/devops-nix/commit/30a30a9866eb2c2dd69a153901f4f030c73b9d38))
+
+## [1.16.0](https://github.com/Avunu/devops-nix/compare/v1.15.0...v1.16.0) (2026-12-18)
+
+
+### Features
+
+* **lib:** lib.portLease, ports leased at devenv up for any product ([#136](https://github.com/Avunu/devops-nix/issues/136)) ([30ed0c0](https://github.com/Avunu/devops-nix/commit/30ed0c067e614bd395e01215b7a4799a5e828e74))
+* **standards:** name the unit with Identity.noun in core messages ([#139](https://github.com/Avunu/devops-nix/issues/139)) ([6fcf3d2](https://github.com/Avunu/devops-nix/commit/6fcf3d276a91e60cbf8759347da94ea87d9dd9c0))
+* **standards:** run the frappe harness on frappe-nix's own PRODUCT ([#138](https://github.com/Avunu/devops-nix/issues/138)) ([4a71c92](https://github.com/Avunu/devops-nix/commit/4a71c92c5f13c574400c5bee680fd892099f242b))
+* **standards:** version-scheme and tag-prefix inputs on standards-release-ff ([#140](https://github.com/Avunu/devops-nix/issues/140)) ([d4d06f3](https://github.com/Avunu/devops-nix/commit/d4d06f3d34b53a4a6cec96b9770cda5518d610a0))
+
+
+### Bug Fixes
+
+* **deps:** bump googleapis/release-please-action ([#135](https://github.com/Avunu/devops-nix/issues/135)) ([d4f7d98](https://github.com/Avunu/devops-nix/commit/d4f7d98efa6ddef311234e26e70c9b7ac817d2cf))
+
+## [1.15.0](https://github.com/Avunu/devops-nix/compare/v1.14.0...v1.15.0) (2026-12-17)
+
+
+### Features
+
+* **lib:** lib.mailpit, one Mailpit command line for every product's dev shell ([#133](https://github.com/Avunu/devops-nix/issues/133)) ([e3cdac8](https://github.com/Avunu/devops-nix/commit/e3cdac8b7c84b28ae2862444b16e88f78c487829))
+
+## [1.14.0](https://github.com/Avunu/devops-nix/compare/v1.13.0...v1.14.0) (2026-12-17)
+
+
+### Features
+
+* **standards:** catch the ci steps up with frappe-nix-tools (G1–G9) ([#128](https://github.com/Avunu/devops-nix/issues/128)) ([20105a7](https://github.com/Avunu/devops-nix/commit/20105a7a4fface5290238c278ed05dc0c49854b9))
+* **standards:** executable manifest entries and the claude-code optional core module (G13) ([#130](https://github.com/Avunu/devops-nix/issues/130)) ([73849bf](https://github.com/Avunu/devops-nix/commit/73849bff15989e2e0f7fa865cb898a69c7438ecf))
+* **standards:** one rolling release channel and the deprecation table (G14) ([#131](https://github.com/Avunu/devops-nix/issues/131)) ([e1a839d](https://github.com/Avunu/devops-nix/commit/e1a839d9ab2a14a356a39984deb6fa2310beea54))
+* **standards:** release-driven rollout and the rollout-patch verifier (G10–G12) ([#129](https://github.com/Avunu/devops-nix/issues/129)) ([81e532f](https://github.com/Avunu/devops-nix/commit/81e532f8f4d1e584c7eb5a738a11ea2b4e33db1d))
+
+
+### Bug Fixes
+
+* **deps:** bump googleapis/release-please-action ([#127](https://github.com/Avunu/devops-nix/issues/127)) ([bc80a46](https://github.com/Avunu/devops-nix/commit/bc80a463238cd9d213fb7477516bf922dac6f0c4))
+
+## [1.13.0](https://github.com/Avunu/devops-nix/compare/v1.12.0...v1.13.0) (2026-12-16)
+
+
+### Features
+
+* **ci:** nix-cache action for the niks3 binary caches ([#124](https://github.com/Avunu/devops-nix/issues/124)) ([7f2f04e](https://github.com/Avunu/devops-nix/commit/7f2f04e224a14119227124c97be42472139bdd0e))
+
+
+### Bug Fixes
+
+* **ci:** report a long Nix error instead of failing with exit 141 ([#126](https://github.com/Avunu/devops-nix/issues/126)) ([0637992](https://github.com/Avunu/devops-nix/commit/0637992038a6e706094d38a8af72643a61990fc2))
+
 ## [1.12.0](https://github.com/Avunu/devops-nix/compare/v1.11.0...v1.12.0) (2026-12-15)
 
 

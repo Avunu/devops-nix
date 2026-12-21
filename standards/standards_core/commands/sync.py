@@ -232,7 +232,7 @@ def refuse_claimed(product: Product, root: Path) -> None:
         return
     rel = pyproject.config_rel(product, owner)
     raise ConfigError(
-        f"{rel} belongs to the checkout at {owner}: run"
+        f"{rel} belongs to the {product.identity.noun} at {owner}: run"
         f" {product.identity.sync_command} there"
     )
 
@@ -286,7 +286,11 @@ def _apply(
     name = product.identity.name
     touched = []
     for item in items:
-        if item.code != DRIFT or item.command or item.wanted == item.current:
+        if (
+            item.code != DRIFT
+            or item.command
+            or (item.wanted == item.current and not item.chmod)
+        ):
             continue
         # No link on the way (a retired link itself is deleted, never followed).
         target = engine.inside(product, root, item.path, link_ok=True)
@@ -297,10 +301,14 @@ def _apply(
             target.unlink(missing_ok=True)
             print(f"{name} sync: - {item.path} ({item.problem})", file=sys.stderr)
         else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if target.is_symlink():
-                target.unlink()  # write a regular file, never through a link
-            target.write_text(item.wanted)
+            if item.wanted != item.current:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.is_symlink():
+                    target.unlink()  # write a regular file, never through a link
+                target.write_text(item.wanted)
+            if item.executable:
+                mode = target.stat().st_mode
+                target.chmod(mode | (mode & 0o444) >> 2)  # x wherever r
             print(f"{name} sync: + {item.path}", file=sys.stderr)
         touched.append(item.path)
     return touched
@@ -606,7 +614,7 @@ def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
     p = subparsers.add_parser(
         "sync",
         help=f"render, write or check the {identity.name} managed files of the"
-        " checkout in the current directory",
+        f" {identity.noun} in the current directory",
         description=help_text(product, "sync", __doc__ or ""),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

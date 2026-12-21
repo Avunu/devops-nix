@@ -10,9 +10,10 @@ every template in its ``templates/`` render for each of the product's fixture
 checkouts (``Product.fixtures``), each a throwaway git repository using the profile
 in-repo.
 
-``list`` prints ``minimal`` and every ``recommended@<minor>`` snapshot (and
-``deployment@<minor>``, when the product ships them) with its description, marking the
-one each plain name means.
+``list`` prints the built-ins a checkout names, ``minimal`` and ``recommended`` (and
+``deployment``, when the product ships it), each with its description. There is one
+rolling channel: a named snapshot (``recommended@<minor>``) still resolves, to its
+family, with a warning listing the defaults that differ, and is not listed.
 
 Exit codes as sync's: 0, 2 (invalid) or 3 (environment).
 """
@@ -134,8 +135,19 @@ def validate(args: argparse.Namespace) -> int:
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"{path}: {e}") from e
     label = f"profile {path}"
+    doc, warnings = config.migrate(product, doc, label)
     config.validate_profile(product, doc, label, org=True)
     config.builtin_profile(product, doc["extends"])
+    warnings += [
+        "\n".join(lines)
+        for lines in [
+            config.snapshot_lines(product, doc["extends"], f"{label} extends")
+        ]
+        if lines
+    ]
+    for text in warnings:
+        lines = text.splitlines()
+        config.warn(product, ("validate", lines[0]), lines)
     config.check_requires(product, doc.get(identity.requires_key), label)
     templates = Path(args.templates) if args.templates else path.parent / "templates"
     options = {
@@ -173,7 +185,7 @@ def validate(args: argparse.Namespace) -> int:
             try:
                 plan = engine.build(product, root, options=options)
             except ConfigError as e:
-                raise ConfigError(f"the {name} checkout: {e}") from e
+                raise ConfigError(f"the {name} {product.identity.noun}: {e}") from e
             plain = plain or plan
             directory = profile / "templates"
             files = rendering.template_files(directory) if directory.is_dir() else []
@@ -183,27 +195,21 @@ def validate(args: argparse.Namespace) -> int:
                     rendering.render(product, rel, plan.ctx, None, directory=directory)
                 except (jinja2.TemplateError, ConfigError) as e:
                     raise ConfigError(
-                        f"templates/{rel} does not render for the {name} checkout: {e}"
+                        f"templates/{rel} does not render for the {name}"
+                        f" {product.identity.noun}: {e}"
                     ) from e
     print(f"{path}: valid (extends {doc['extends']})")
     return CLEAN
 
 
 def list_profiles(args: argparse.Namespace) -> int:
-    """Each built-in with its description, marking the one each plain name means."""
+    """Each built-in a checkout names, with its description."""
     product = args.product
-    names = config.builtin_names(product)
-    newest: dict[str, str] = {}
-    for family in config.families(product):
-        try:
-            newest[config.builtin_name(product, family)] = family
-        except ConfigError:
-            continue
-    labels = {n: n + (f"  ({newest[n]})" if n in newest else "") for n in names}
-    width = max(len(label) for label in labels.values())
+    names = config.listed_names(product)
+    width = max(len(name) for name in names)
     for name in names:
         description = config.builtin_profile(product, name)[1].get("description", "")
-        print(f"{labels[name]:<{width}}  {description}".rstrip())
+        print(f"{name:<{width}}  {description}".rstrip())
     return CLEAN
 
 
@@ -220,7 +226,9 @@ def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
     s = sub.add_parser(
         "show",
         help=help_text(
-            product, "profile show", "the checkout's resolved configuration and modules"
+            product,
+            "profile show",
+            f"the {product.identity.noun}'s resolved configuration and modules",
         ),
     )
     s.add_argument(

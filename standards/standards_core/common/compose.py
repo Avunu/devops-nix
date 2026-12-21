@@ -12,7 +12,9 @@ every ``$ref`` and ``node_at`` works on them:
 - ``fleet.schema.json``: a fleet file of ``repo`` commands.
 
 For a core module the product's schema may add properties: the core's are merged under
-the product's, which win per key. A product that ships one of the three documents itself
+the product's, which win per key. An optional core module's schema (``$defs/
+optional-modules``) is kept, and merged the same way, only for a product that opts into
+the module; for any other product ``core.schema.json`` holds none of them. A product that ships one of the three documents itself
 replaces composition for it.
 """
 
@@ -87,6 +89,14 @@ def core_schema(product: Product, doc: dict) -> dict:
     checks = defs["core-modules"]["repo-policy"]["properties"]["required-checks"]
     checks["anyOf"][1]["items"] = {"enum": list(product.ci.gates)}
     _profile_ref(product, defs["profile-ref"])
+    opted = product.modules.core_optional
+    kept = {
+        name: node
+        for name, node in defs.pop("optional-modules", {}).items()
+        if name in opted
+    }
+    if kept:
+        defs["optional-modules"] = kept
     return doc
 
 
@@ -100,25 +110,34 @@ def _profile_ref(product: Product, ref: dict) -> None:
         return
     alternatives = "|".join(re.escape(f) for f in families)
     ref["pattern"] = ref["pattern"].replace("|recommended(@", f"|({alternatives})(@", 1)
-    names = ", ".join(f"{f} or a snapshot {f}@<minor>" for f in families)
-    ref["description"] = ref["description"].replace(
-        "recommended or a snapshot recommended@<minor>", names, 1
+    names = ", ".join(families)
+    retired = " or ".join(f"{f}@<minor>" for f in families)
+    ref["description"] = (
+        ref["description"]
+        .replace("recommended;", f"{names};", 1)
+        .replace(
+            "snapshot recommended@<minor> resolves to recommended",
+            f"snapshot {retired} resolves to its family",
+            1,
+        )
     )
 
 
 def module_defs(product: Product) -> dict[str, dict]:
     """One schema per module, in ``modules.names`` order.
 
-    A core module's schema is the core's merged under the product's (the product's
-    properties win per key); any other module's is a reference to the product's.
+    A core module's schema, and that of an optional core module the product opts into,
+    is the core's merged under the product's (the product's properties win per key); any
+    other module's is a reference to the product's.
     """
     from standards_core.common import schema
 
-    core = schema.load(product, CORE)["$defs"]["core-modules"]
+    defs = schema.load(product, CORE)["$defs"]
+    core = {**defs["core-modules"], **defs.get("optional-modules", {})}
     own = _defs(_modules_doc(product)).get("modules", {})
     out: dict[str, dict] = {}
     for name in product.modules.names:
-        if name not in CORE_MODULES:
+        if name not in CORE_MODULES and name not in product.modules.core_optional:
             out[name] = {"$ref": f"{MODULES}#/$defs/modules/{name}"}
             continue
         base = rebase(core[name], CORE)
@@ -147,12 +166,14 @@ def _org(product: Product) -> dict:
 def _extends(product: Product) -> dict:
     from standards_core.common import config
 
-    names = ["minimal", *config.families(product), *config.builtin_names(product)]
-    alternatives = "|".join(re.escape(n) for n in dict.fromkeys(names))
+    # A named snapshot of a family, shipped or not, still resolves (to the family, with
+    # a warning: DESIGN §16.D), so the pattern admits any.
+    families = "|".join(re.escape(f) for f in config.families(product))
     return {
         "type": "string",
-        "pattern": f"^({alternatives})$",
-        "description": "Org profiles only, required there: a built-in profile.",
+        "pattern": f"^(minimal|({families})(@[0-9]+\\.[0-9]+)?)$",
+        "description": "Org profiles only, required there: a built-in profile,"
+        f" minimal or {' or '.join(config.families(product))}.",
     }
 
 

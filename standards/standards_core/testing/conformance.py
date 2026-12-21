@@ -9,20 +9,24 @@ which prints each problem and exits 1 when there is any.
 
 The static part: the product builds; every core module is present;
 ``modules.schema.json`` defines exactly the product's modules, each with ``enable``; the
-composed schemas load; every built-in profile validates, ``minimal`` turns on only the
-required module and no ``deployment@*`` turns on ``releases``; every manifest fragment
+composed schemas load; every built-in profile a checkout can name (``minimal`` and
+each family's newest snapshot) validates, every older snapshot file loads, ``minimal``
+turns on only the required module and no ``deployment`` turns on ``releases``; the
+deprecation table names new keys the schemas have, and no rename is past its window
+(``modules.deprecation_days``: move it to ``modules.removed``); every manifest fragment
 parses, names known handlers, has its templates and resolves its ``uses`` keys; and
 every variable the product's data names with a core suffix starts with
 ``<env_prefix>_``.
 
-The render part: every fixture checkout (``Product.fixtures``), under ``minimal``, every
-``recommended@*`` and every ``deployment@*``, syncs with ``sync --write --offline``,
+The render part: every fixture checkout (``Product.fixtures``), under ``minimal``,
+``recommended`` and ``deployment`` (when the product ships it), syncs with ``sync --write --offline``,
 then (with the locks an offline sync leaves to Nix and the lock commands faked) checks
 clean with ``sync --check``, and a second write changes no byte; every ``seed_template``
 holds its entry's anchor.
 
 The CI part: every decision rule names a verdict and an update kind that exist; the
-labels name modules the product has; every gate's required context is distinct, the
+``ci`` command builds with the product's own steps (``ci.extra_steps``, each registering
+itself) and its aliases; the labels name modules the product has; every gate's required context is distinct, the
 required-checks the schema admits are gates, and every dispatch context is a gate's;
 and for every branching whose flow is ``post-merge-bump``, each fixture rendered under it
 has ``ci.ci_workflow`` and every workflow in ``ci.contexts`` run on ``push`` to the
@@ -32,6 +36,7 @@ integration branch (the bump commit's required checks come from that run).
 from __future__ import annotations
 
 import dataclasses
+import datetime
 import importlib
 import json
 import os
@@ -47,7 +52,11 @@ from typing import TYPE_CHECKING, Any
 from standards_core.common import config, schema
 from standards_core.common.data import product_roots
 from standards_core.common.report import StandardsError
-from standards_core.product import CORE_HANDLERS, CORE_MODULES
+from standards_core.product import (
+    CORE_HANDLERS,
+    CORE_MODULES,
+    CORE_OPTIONAL_MODULES,
+)
 
 if TYPE_CHECKING:
     from standards_core.product import Product
@@ -176,8 +185,20 @@ def _profiles(product: Product) -> list[str]:
     if "minimal.toml" not in product_roots(product).listdir("profiles"):
         out.append("profiles/minimal.toml is missing")
         return out
-    names = _guard(out, "profiles", lambda: config.builtin_names(product)) or []
+    files = _guard(out, "profiles", lambda: config.builtin_names(product)) or []
     _guard(out, "profiles", lambda: config.builtin_name(product, "recommended"))
+    # What a checkout can name: minimal and each family's newest snapshot. An older
+    # snapshot is data for the changed-defaults warning, and only has to load.
+    names = []
+    for name in config.listed_names(product):
+        stem = _guard(out, "profiles", lambda n=name: config.builtin_name(product, n))
+        if stem is not None:
+            names.append(stem)
+    for stem in files:
+        if stem not in names:
+            _guard(
+                out, f"profile {stem}", lambda s=stem: config.load_builtin(product, s)
+            )
     for stem in names:
         doc = _guard(
             out, f"profile {stem}", lambda s=stem: config.builtin_profile(product, s)[1]
@@ -208,6 +229,35 @@ def _profiles(product: Product) -> list[str]:
     return out
 
 
+def _deprecations(product: Product, today: datetime.date | None = None) -> list[str]:
+    """The deprecation table (DESIGN §16.D): each rename's new key is one the profile
+    or app schema has, and a rename whose window is over is moved to
+    ``modules.removed``."""
+    out: list[str] = []
+    for item in config.renamed(product):
+
+        def node(name: str, key: str = item.new) -> Any:
+            return schema.node_at(product, name, key)
+
+        found = [
+            _guard(out, "deprecations", lambda n=name: node(n))
+            for name in (schema.PROFILE, schema.APP)
+        ]
+        if all(found_node is None for found_node in found):
+            out.append(
+                f"modules.renamed {item.old!r}: its new key {item.new!r} is in neither"
+                " the profile nor the app schema"
+            )
+    for item in config.expired(product, today):
+        end = config.window_end(product, item).isoformat()
+        out.append(
+            f"modules.renamed {item.old!r} → {item.new!r}: its deprecation window"
+            f" ({product.modules.deprecation_days} days from {item.since}) ended on"
+            f" {end}; move it to modules.removed, with a message naming {item.new}"
+        )
+    return out
+
+
 def _manifest(product: Product) -> list[str]:
     from standards_core.scaffold import manifest
 
@@ -217,6 +267,8 @@ def _manifest(product: Product) -> list[str]:
         return out
     roots = product_roots(product)
     handlers = set(CORE_HANDLERS) | set(product.handlers)
+    for name in product.modules.core_optional:
+        handlers |= set(CORE_OPTIONAL_MODULES[name])
     for entry in parsed.entries:
         where = f"manifest.d/{entry.fragment}: {entry.path}"
         if entry.handler is not None and entry.handler not in handlers:
@@ -390,7 +442,7 @@ def _render(product: Product) -> list[str]:
     if not product.fixtures or product.hooks.write_fixture is None:
         return []
     out: list[str] = []
-    names = _guard(out, "profiles", lambda: config.builtin_names(product)) or []
+    names = config.listed_names(product)
     with tempfile.TemporaryDirectory() as tmp, _isolated(product):
         work = Path(tmp)
         for profile in names:
@@ -427,11 +479,22 @@ def _render(product: Product) -> list[str]:
 _COLOR = re.compile(r"[0-9a-fA-F]{6}")
 
 
+def _ci_parser(product: Product) -> None:
+    """Build ``<cli> ci`` alone: the product's steps and aliases (a product bug raises
+    ``RuntimeError``)."""
+    import argparse
+
+    from standards_core.commands import ci
+
+    ci.register(argparse.ArgumentParser().add_subparsers(), product)
+
+
 def _ci_rules(product: Product) -> list[str]:
     """The decision table, the labels, and the gates against the repo-policy values."""
     from standards_core.ci import labels, verdict
 
     out = verdict.problems(product)
+    _guard(out, "ci.extra_steps", lambda: _ci_parser(product))
     modules = set(product.modules.names)
     for name, value in labels(product).items():
         if not (isinstance(value, tuple) and len(value) == 3):
@@ -635,7 +698,8 @@ def check(product: Product, *, render: bool = True) -> list[str]:
     """Every way ``product`` breaks the core's contract; empty when it conforms.
     ``render=False`` runs the static parts only (the CI part's rules included)."""
     problems = _builds(product)
-    for part in (_modules, _schemas, _profiles, _manifest, _env_names, _ci_rules):
+    parts = (_modules, _schemas, _profiles, _deprecations, _manifest, _env_names)
+    for part in (*parts, _ci_rules):
         problems += part(product)
     if render and not problems:
         problems += _render(product)

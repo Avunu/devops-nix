@@ -12,6 +12,7 @@ step                    prints                                      ``$GITHUB_OU
                         ``close``
 ``automerge``           what it did                                 ``result``
 ``enable-automerge``    what it did                                 ``result``
+``hold``                what it did                                 —
 ``verify-relock``       ``ok`` | ``needs-review``, and why (exit 1  ``decision``
                         on ``reject``)
 ``relock-inputs``       ``ok`` | ``rollout-input-moved``            ``state``, ``moved``
@@ -24,6 +25,10 @@ step                    prints                                      ``$GITHUB_OU
 ``fast-forward``        ``<branch> = [<tag> = ]<sha>``              ``moved``
 ``bump``                each unit's new version                     ``bumped``, ``sha``
 ``drift``               one line per issue                          —
+``verify-rollout-       ``<repo>: publish`` | ``needs-review`` |    ``decision``,
+patch``                 ``reject`` | ``noop``, and why              ``tree_id``,
+                                                                    ``patch_sha256``
+``rollout-contract``    the rollout contract number (``1``)         —
 ======================  ==========================================  =====================
 
 ``apply-relock-patch`` is relock-push's check of relock-plan's patch: it refuses a
@@ -31,6 +36,16 @@ rename, copy, mode change, symlink, path under ``.github/`` or path the product'
 ``ci.relock_patch_paths`` does not name, and applies the patch to the index only when its
 text passes. ``verify-relock`` asks the product's ``ci.verify_relock`` what the relocked
 files say, against a commit the integration branch holds, before a token is minted.
+``hold`` turns off a PR's auto-merge and labels it ``needs-review``, for a relock a
+person must look at; it fails (exit 3) when auto-merge stays on. ``automerge --locks``
+takes ``verify-relock``'s decision on an empty relock, which then auto-merges only on
+``ok``. A product adds steps of its own (``ci.extra_steps``).
+
+``verify-rollout-patch`` is the publish side of a release-driven rollout: it checks the
+patch ``repo rollout --emit-patch`` planned against the base checkout (``--worktree``)
+and the tag's own render, and writes the decision document to ``--out``; it exits 0
+with any decision (``standards_core.ci.rolloutpatch``). ``rollout-contract`` prints
+the contract number the engine's rollout workflow checks a tag's tools for.
 
 ``--set KEY=JSON`` (repeatable) overrides a dotted configuration key for the step;
 ``--param KEY=JSON`` (repeatable) gives a decision-table parameter, a JSON list of
@@ -148,7 +163,7 @@ def run_verdict(args: argparse.Namespace) -> int:
 
 
 def run_automerge(args: argparse.Namespace) -> int:
-    from standards_core.ci import automerge, output
+    from standards_core.ci import automerge, output, verdict
 
     if args.verdict:
         decision = args.verdict
@@ -158,6 +173,10 @@ def run_automerge(args: argparse.Namespace) -> int:
         raise ConfigError(
             "give --verdict, or the fetch-metadata outputs (--ecosystem …)"
         )
+    moved = _csv(args.moved)
+    if args.ecosystem == "github_actions" and not moved:
+        # A github-actions PR is closed only when it moves engine pins and nothing else.
+        moved = verdict.names(args.dependency_names)
     result = automerge.apply(
         args.product,
         decision,
@@ -168,7 +187,9 @@ def run_automerge(args: argparse.Namespace) -> int:
         merge_method=args.merge_method,
         head_sha=args.head_sha,
         relock_state=args.relock,
-        moved=_csv(args.moved),
+        moved=moved,
+        ecosystem=args.ecosystem,
+        locks=args.locks,
     )
     output(result=result)
     return CLEAN
@@ -187,6 +208,13 @@ def run_enable(args: argparse.Namespace) -> int:
         head_sha=args.head_sha,
     )
     output(result=result)
+    return CLEAN
+
+
+def run_hold(args: argparse.Namespace) -> int:
+    from standards_core.ci import automerge
+
+    automerge.hold(args.product, args.pr_url, _repo(args), args.reason)
     return CLEAN
 
 
@@ -342,6 +370,12 @@ def run_fast_forward(args: argparse.Namespace) -> int:
     integration = args.integration or cfg.get("integration-branch", "")
     if not args.tag and not integration:
         raise ConfigError("give --tag, or --integration for the required checks")
+    yarn_lock = ""
+    if args.yarn_lock:
+        try:
+            yarn_lock = Path(args.yarn_lock).read_text(encoding="utf-8")
+        except OSError as e:
+            raise ConfigError(f"--yarn-lock: cannot read {args.yarn_lock}: {e}") from e
     ff = release.FastForward(
         repo=_repo(args),
         branch=args.release_branch,
@@ -354,6 +388,7 @@ def run_fast_forward(args: argparse.Namespace) -> int:
         wait=args.wait_checks,
         dispatch_after=tuple(args.dispatch_after),
         dry_run=args.dry_run,
+        yarn_lock=yarn_lock,
     )
     code = ff.run()
     output(moved=ff.moved)
@@ -422,6 +457,41 @@ def run_bump(args: argparse.Namespace) -> int:
     return CLEAN
 
 
+def run_verify_rollout_patch(args: argparse.Namespace) -> int:
+    from standards_core.ci import output, rolloutpatch
+    from standards_core.common import flakelock
+
+    product: Product = args.product
+    req = rolloutpatch.Request(
+        args.repo,
+        args.base_sha,
+        args.tag,
+        args.tag_sha,
+        Path(args.patch),
+        Path(args.worktree),
+    )
+    engine_lock = flakelock.load(Path(args.engine_lock)) if args.engine_lock else None
+    res, facts = rolloutpatch.verify(product, req, engine_lock)
+    doc = rolloutpatch.decision_doc(product, req, res, facts)
+    Path(args.out).write_text(json.dumps(doc, indent=2) + "\n")
+    print(f"{req.repo}: {doc['decision']}")
+    for reason in doc["reasons"]:
+        print(f"  {reason}")
+    output(
+        decision=doc["decision"],
+        tree_id=doc["tree_id"],
+        patch_sha256=doc["patch_sha256"],
+    )
+    return CLEAN
+
+
+def run_rollout_contract(args: argparse.Namespace) -> int:
+    from standards_core.ci import rolloutpatch
+
+    print(rolloutpatch.CONTRACT)
+    return CLEAN
+
+
 def run_drift(args: argparse.Namespace) -> int:
     from standards_core.ci import drift
 
@@ -476,6 +546,9 @@ class _Step:
             if target not in flags or old in flags:
                 continue
             text = help_text(self.product, f"ci {self.name} {old}", f"same as {new}")
+            if key and target not in ("--param", "--set"):
+                self._constant(old, flags[target], key, text)
+                continue
             if key:
                 self.parser.add_argument(
                     old,
@@ -509,6 +582,77 @@ class _Step:
                     help=text,
                 )
 
+    def _constant(
+        self, old: str, action: argparse.Action, value: str, text: str | None
+    ) -> None:
+        """``--old`` (no value) as ``<target> <value>``: appended where the target is
+        repeatable, else stored."""
+        try:
+            const = action.type(value) if callable(action.type) else value
+        except (TypeError, ValueError) as e:
+            raise RuntimeError(
+                f"ci.arg_aliases[{old!r}]: {value!r} is no value for"
+                f" {action.option_strings[0]}: {e}"
+            ) from e
+        if action.nargs == 0 or (action.choices and const not in action.choices):
+            raise RuntimeError(
+                f"ci.arg_aliases[{old!r}]: {action.option_strings[0]} does not take"
+                f" {value!r}"
+            )
+        self.parser.add_argument(
+            old,
+            dest=action.dest,
+            action=(
+                "append_const"
+                if isinstance(action, argparse._AppendAction)
+                else "store_const"
+            ),
+            const=const,
+            default=argparse.SUPPRESS,
+            help=text,
+        )
+
+
+def _order(sub: argparse._SubParsersAction, names: list[str]) -> None:
+    """Put ``sub``'s steps (its command list and its choices) in ``names``' order."""
+    rank = {name: i for i, name in enumerate(names)}
+    sub._choices_actions.sort(key=lambda a: rank.get(a.dest, len(names)))
+    parsers = sorted(sub.choices.items(), key=lambda kv: rank.get(kv[0], len(names)))
+    sub.choices.clear()
+    sub.choices.update(parsers)
+
+
+def _extra_steps(
+    sub: argparse._SubParsersAction, product: Product, core: list[str]
+) -> list[_Step]:
+    """Register the product's ``ci.extra_steps`` and place them among the core's."""
+    order = list(core)
+    last: list[str] = []
+    last_after: dict[str, str] = {}
+    out = []
+    for extra in product.ci.extra_steps:
+        before = dict(sub.choices)
+        extra.register(sub, product)
+        added = {n: q for n, q in sub.choices.items() if n not in before}
+        parser = added.get(extra.name)
+        if parser is None:
+            raise RuntimeError(f"ci step {extra.name!r} did not register itself")
+        others = sorted(n for n, q in added.items() if q is not parser)
+        if others:
+            raise RuntimeError(
+                f"ci step {extra.name!r} registered other steps: {', '.join(others)}"
+            )
+        if extra.after:
+            anchor = last_after.get(extra.after, extra.after)
+            within = order if anchor in order else last
+            within.insert(within.index(anchor) + 1, extra.name)
+            last_after[extra.after] = extra.name
+        else:
+            last.append(extra.name)
+        out.append(_Step(product, extra.name, parser))
+    _order(sub, order + last)
+    return out
+
 
 def _metadata_args(s: _Step) -> None:
     from standards_core.ci import verdict
@@ -520,7 +664,8 @@ def _metadata_args(s: _Step) -> None:
     s.add("--directory", "fetch-metadata directory", default="/")
     s.add(
         "--engine-repo",
-        "the <owner>/<repo> the checkout locks the engine from ($engine)",
+        f"the <owner>/<repo> the {s.product.identity.noun} locks the engine from"
+        " ($engine)",
         default="",
     )
     s.add(
@@ -544,7 +689,7 @@ def _merge_args(s: _Step) -> None:
     s.add("--integration", "the integration branch", required=True)
     s.add(
         "--gates",
-        "the enabled gates, comma-separated (default: the checkout's)",
+        f"the enabled gates, comma-separated (default: the {s.product.identity.noun}'s)",
         default=None,
     )
     s.add(
@@ -582,7 +727,7 @@ def _context_arg(s: _Step, text: str) -> None:
 
 
 def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
-    from standards_core.ci import verdict
+    from standards_core.ci import CORE_STEPS, relock, verdict
 
     p = subparsers.add_parser(
         "ci",
@@ -593,6 +738,7 @@ def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
     sub = p.add_subparsers(dest="step", metavar="<step>", required=True)
     contexts = ", ".join(f"'{c}={w}'" for c, w in product.ci.contexts) or "none"
     engine = product.engine.flake_input
+    noun = product.identity.noun
 
     def step(name: str, text: str, func: Any) -> _Step:
         q = sub.add_parser(
@@ -618,11 +764,29 @@ def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
         "relock-plan's state for nix: empty, patch or rollout-input-moved",
         default="",
     )
-    s.add("--moved", "the rollout inputs a nix PR moves, comma-separated", default="")
+    s.add(
+        "--moved",
+        "the rollout inputs a nix PR moves, comma-separated (github_actions default:"
+        " the dependency names)",
+        default="",
+    )
+    s.add(
+        "--locks",
+        "verify-relock's decision on a nix PR's lock files; an empty relock"
+        " auto-merges only on ok",
+        choices=("", relock.OK, relock.REVIEW),
+        default=None,
+    )
     steps.append(s)
 
     s = step("enable-automerge", "gh pr merge --auto under the safety rule", run_enable)
     _merge_args(s)
+    steps.append(s)
+
+    s = step("hold", "turn a PR's auto-merge off and label it needs-review", run_hold)
+    s.add("--pr-url", "the pull request", required=True)
+    s.add("--repo", "<owner>/<repo> (default: $GITHUB_REPOSITORY)", default="")
+    s.add("--reason", "the ::notice:: that says why", default="")
     steps.append(s)
 
     s = step(
@@ -725,16 +889,22 @@ def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
         default="",
     )
     s.add(
+        "--yarn-lock",
+        "the FILE of pnpm-to-yarn's yarn.lock for the tag's pnpm-lock.yaml: the branch moves to"
+        " a commit on the tag that adds it, not to the tag (tags flow; DESIGN §8.2)",
+        default="",
+    )
+    s.add(
         "--version-scheme",
-        "the version scheme whose tag rule applies (default: the checkout's)",
+        f"the version scheme whose tag rule applies (default: the {noun}'s)",
         choices=("semver", *product.version_schemes),
         default=None,
     )
-    s.add("--tag-prefix", "releases.tag-prefix (default: the checkout's)", default=None)
+    s.add("--tag-prefix", f"releases.tag-prefix (default: the {noun}'s)", default=None)
     s.add(
         "--integration",
         "the branch whose required checks guard a tagless move (default: the"
-        " checkout's)",
+        f" {noun}'s)",
         default="",
     )
     s.add(
@@ -765,7 +935,7 @@ def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
     )
     s.add(
         "--integration",
-        "the branch --push pushes to (default: the checkout's)",
+        f"the branch --push pushes to (default: the {noun}'s)",
         default="",
     )
     s.add(
@@ -786,5 +956,35 @@ def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
     s.add("--no-profile", "skip the standards-profile comparison", action="store_true")
     steps.append(s)
 
+    s = step(
+        "verify-rollout-patch",
+        "check a rollout plan's patch against the tag's render before it is pushed",
+        run_verify_rollout_patch,
+    )
+    s.add("--repo", "the consumer, <owner>/<repo>", required=True)
+    s.add("--base-sha", "the integration head the plan started from", required=True)
+    s.add("--tag", f"the {engine} release, vX.Y.Z", required=True)
+    s.add("--tag-sha", "the release's commit", required=True)
+    s.add("--patch", "the plan's patch", required=True)
+    s.add("--worktree", "the consumer checked out at --base-sha", required=True)
+    s.add("--out", "where to write the decision (JSON)", required=True)
+    s.add(
+        "--engine-lock",
+        f"{engine}'s own flake.lock at the tag (default: read from GitHub)",
+        default="",
+    )
+    steps.append(s)
+
+    s = step(
+        "rollout-contract",
+        f"the rollout contract this {product.identity.distribution} implements",
+        run_rollout_contract,
+    )
+    steps.append(s)
+
+    names = [s.name for s in steps]
+    if tuple(names) != CORE_STEPS:  # pragma: no cover - a core bug
+        raise RuntimeError(f"ci.CORE_STEPS is not the registered steps: {names}")
+    steps += _extra_steps(sub, product, names)
     for s in steps:
         s.aliases()

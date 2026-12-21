@@ -8,7 +8,7 @@ let
   stub = import ../tests/secrets.nix { inherit pkgs self; };
   checks = self.lib.checks.mk {
     inherit pkgs;
-    product = "devops-nix";
+    product = "nix-devops";
   };
 
   alice = stub.pub "alice";

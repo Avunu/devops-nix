@@ -29,9 +29,10 @@ for its title and for its commits whose author is Dependabot: its generated subj
 name SHA pins and run past any length. Every other rule still applies.
 
 ``--major-free`` (an engine repository's own rules, which has no table) drops the scheme
-and the product's checks, refuses ``!`` and ``BREAKING CHANGE`` (a major is made only
-with a ``Release-As: <N>.0.0`` footer), and takes the integration branch from
-``--base-branch``.
+and the product's checks, and takes the integration branch from ``--base-branch``. It
+no longer refuses ``!`` or ``BREAKING CHANGE``: every repository follows one rolling
+release channel, and ``feat!`` is how an engine ships a major (DESIGN §16.D). The flag
+keeps its name, for the workflows that pass it.
 
 Exit 0 or 1; 2 for a bad argument.
 """
@@ -58,8 +59,6 @@ from standards_core.common.report import CLEAN, DRIFT, ConfigError, EnvError
 if TYPE_CHECKING:
     from standards_core.product import Product, VersionScheme
 
-_BANG = re.compile(r"^[a-z]+(\([^)]*\))?!:")
-_BREAKING = re.compile(r"^BREAKING[ -]CHANGE:", re.MULTILINE)
 _SUBJECT_LENGTH = re.compile(r"^subject_length\s*=.*$", re.MULTILINE)
 # The PR author as `github.event.pull_request.user.login` names it, and as
 # `gh --json author` does.
@@ -79,8 +78,6 @@ class Rules:
     scheme: VersionScheme | None = None
     cfg: Mapping[str, Any] = field(default_factory=dict)
     facts: Mapping[str, Any] = field(default_factory=dict)
-    # --major-free: `!` and BREAKING CHANGE refused on their own
-    no_bang: bool = False
     integration: str = "main"
     allow_stacked: bool = True
     allowed_bases: list[str] = field(default_factory=list)
@@ -106,21 +103,10 @@ class PrContext:
 
 
 def message_problems(product: Product, text: str, rules: Rules) -> list[str]:
-    """The rules a commit message or PR title breaks: the scheme's, and under
-    ``no_bang`` the refusal of ``!`` and ``BREAKING CHANGE``."""
+    """The rules a commit message or PR title breaks: the scheme's."""
     lines = [line for line in text.splitlines() if not line.startswith("#")]
     body = "\n".join(lines)
     out: list[str] = []
-    if rules.no_bang:
-        subject = next((line for line in lines if line.strip()), "")
-        why = (
-            f"a {product.identity.name} major is made only with a"
-            " `Release-As: <N>.0.0` footer"
-        )
-        if _BANG.match(subject):
-            out.append(f"{subject!r}: `!` marks a major bump, and {why}")
-        if _BREAKING.search(body):
-            out.append(f"a BREAKING CHANGE footer marks a major bump, and {why}")
     if rules.scheme is not None:
         out += rules.scheme.message_problems(body, rules.cfg, rules.facts)
     return out
@@ -132,7 +118,7 @@ def rules_for(
     """The rules for the checkout at ``root``; with ``major_free``, an engine
     repository's own (no table)."""
     if major_free:
-        return Rules(integration=base_branch, no_bang=True)
+        return Rules(integration=base_branch)
     from standards_core.ci import conventional
 
     rc = repoconfig.load(product, root)
@@ -484,7 +470,7 @@ def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
             product,
             "policy --major-free",
             "an engine repository's own rules: no version scheme and no product"
-            " checks; `!` still refused",
+            " checks (`!` makes a major)",
         ),
     )
     p.add_argument(

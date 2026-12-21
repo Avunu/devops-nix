@@ -1,7 +1,7 @@
 name: docs
 
 # Checks docs/ on every pull request that touches it, as the shared site
-# (https://docs.avunu.net/python-devops-nix/) will build it, links to the other projects
+# (https://docs.avunu.net/nix-devops/) will build it, links to the other projects
 # included. The work is done by Avunu/site-docs's reusable check-docs.yml, pinned to a
 # commit as the products pin it: the tool moves with the pin. Nothing here publishes: the
 # token is read-only and there is no secret. The project has to be registered in
@@ -22,6 +22,6 @@ jobs:
   docs:
     permissions:
       contents: read # checkout
-    uses: Avunu/site-docs/.github/workflows/check-docs.yml@d3a5f272bccb8342614dc8894731ddd09948fb26 # v0.4.2
+    uses: Avunu/site-docs/.github/workflows/check-docs.yml@1ab2e6dc2c0f7efc617a9943ffccb7351747cba6 # v0.7.0
     with:
-      path: python-devops-nix # its path in site-docs's projects.json
+      path: nix-devops # its path in site-docs's projects.json

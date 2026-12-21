@@ -7,10 +7,13 @@ and the first rule that matches gives the verdict. No match is ``review``: nothi
 without a rule that says it may.
 
 ``names`` patterns are case-insensitive globs over the PR's dependency names, with three
-tokens: ``$engine`` (the ``<owner>/<repo>`` the checkout locks the engine from),
-``$rollout-inputs`` (the inputs that move only through ``repo rollout``) and
-``$param:<key>`` (the list ``--param <key>=<JSON list>`` gives, such as a product's docs
-action patterns).
+tokens: ``$engine`` (the ``<owner>/<repo>`` the checkout locks the engine from, or
+anything under it: Dependabot names a reusable workflow by its path,
+``<owner>/<repo>/.github/workflows/<file>``), ``$rollout-inputs`` (the inputs that move
+only through ``repo rollout``) and ``$param:<key>`` (the list ``--param <key>=<JSON
+list>`` gives, such as a product's docs action patterns). A rule matches when any
+dependency name matches its ``names``; with ``every_name``, only when there is at least
+one name and every one matches (a PR that moves only engine pins).
 
 ``dependabot.auto-merge-policy`` chooses between the table (``decision-table``, the
 default) and ``all``: every ``review`` becomes ``auto``, so the required checks alone
@@ -63,6 +66,8 @@ class DecisionRule:
     ungrouped_named: bool = False
     # policy "all" never lifts this verdict to auto
     sticky: bool = False
+    # with names: match only when there is a name and every name matches
+    every_name: bool = False
 
 
 def names(raw: str) -> list[str]:
@@ -96,7 +101,7 @@ def patterns(
     out: list[str] = []
     for pattern in rule.names:
         if pattern == "$engine":
-            out += [engine_repo] if engine_repo else []
+            out += [engine_repo, f"{engine_repo}/*"] if engine_repo else []
         elif pattern == "$rollout-inputs":
             out += list(product.rollout_inputs)
         elif pattern.startswith("$param:"):
@@ -121,7 +126,10 @@ def _holds(
         return False
     if rule.names:
         found = patterns(product, rule, params, engine_repo)
-        if not any(_matches(d, found) for d in deps):
+        if rule.every_name:
+            if not deps or not all(_matches(d, found) for d in deps):
+                return False
+        elif not any(_matches(d, found) for d in deps):
             return False
     if rule.directories and directory not in {_directory(d) for d in rule.directories}:
         return False
@@ -190,13 +198,16 @@ def decide(
     return decision
 
 
-def nix_verdict(relock_state: str) -> str:
-    """A ``relock`` verdict once relock-plan has run: ``auto`` only when there was nothing
-    to relock (``empty``); ``close`` when the PR moves a rollout input; otherwise the PR
-    waits for relock-push, which enables auto-merge after its push (``patch``), so this
-    job does nothing."""
+def nix_verdict(relock_state: str, locks: str | None = None) -> str:
+    """A ``relock`` verdict once relock-plan has run: ``close`` when the PR moves a
+    rollout input; when there was nothing to relock (``empty``), ``auto``, or, when the
+    caller ran ``ci verify-relock`` on the PR's lock files against its merge-base and
+    passes its decision as ``locks``, ``auto`` only when that said ``ok`` (a relock pushed
+    earlier and held for review stays held; an empty ``locks`` is ``review``); otherwise
+    the PR waits for relock-push, which enables auto-merge after its push (``patch``), so
+    this job does nothing."""
     if relock_state == "empty":
-        return AUTO
+        return AUTO if locks is None or locks == "ok" else REVIEW
     if relock_state == "rollout-input-moved":
         return CLOSE
     return "wait"
@@ -218,6 +229,8 @@ def problems(product: Product) -> list[str]:
             out.append(
                 f"{where}: update {rule.update!r} is not one of {', '.join(UPDATES)}"
             )
+        if rule.every_name and not rule.names:
+            out.append(f"{where}: every_name without names")
         for pattern in rule.names:
             if pattern.startswith("$") and not (
                 pattern in ("$engine", "$rollout-inputs")

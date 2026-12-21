@@ -26,6 +26,28 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from standards_core.product import Product
 
+# The core's `<cli> ci` steps, in their `ci --help` order. A product's own steps
+# (`ci.extra_steps`) are placed among them and may not shadow one.
+CORE_STEPS: tuple[str, ...] = (
+    "verdict",
+    "automerge",
+    "enable-automerge",
+    "hold",
+    "verify-relock",
+    "relock-inputs",
+    "relock-patch",
+    "apply-relock-patch",
+    "refuse-workflows",
+    "dispatch-ci",
+    "sweep",
+    "update-branches",
+    "fast-forward",
+    "bump",
+    "drift",
+    "verify-rollout-patch",
+    "rollout-contract",
+)
+
 # The labels the core's steps apply: name → (color, description, module); "" = always.
 # The auto-merge steps apply these two, on Dependabot's pull requests, so `repo apply`
 # creates them and `repo doctor` checks them while `dependabot` is on. A product's

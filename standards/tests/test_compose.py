@@ -46,10 +46,12 @@ class TestProfileSchema(unittest.TestCase):
 
     def test_extends_names_the_builtins(self):
         pattern = load(STUB, "profile.schema.json")["properties"]["extends"]["pattern"]
-        self.assertEqual(pattern, r"^(minimal|recommended|recommended@1\.0)$")
+        self.assertEqual(pattern, r"^(minimal|(recommended)(@[0-9]+\.[0-9]+)?)$")
         v = validator(STUB, "profile.schema.json")
         base = {"schema": 1, "name": "org"}
-        self.assertEqual(v.errors({**base, "extends": "recommended@1.0"}), [])
+        # A named snapshot, shipped or not, still resolves (to the family, warned).
+        for name in ("recommended", "recommended@1.0", "recommended@0.4"):
+            self.assertEqual(v.errors({**base, "extends": name}), [], name)
         self.assertIn("does not match", v.errors({**base, "extends": "x@1.0"})[0])
 
     def test_org_unites_the_core_and_the_product(self):

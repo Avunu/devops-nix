@@ -42,13 +42,13 @@ LOCK: dict[str, Any] = {
                 "registry": "registry",
                 "nixpkgs": "nixpkgs",
                 "flake-parts": "flake-parts",
-                "devops-nix": "base",
+                "nix-devops": "base",
             },
         },
         "registry": github("example", "registry", "2" * 40),
         "nixpkgs": github("NixOS", "nixpkgs", "n" * 40),
         "flake-parts": {"locked": {"type": "path", "path": "/x"}},
-        "base": github("example", "devops-nix", "b" * 40),
+        "base": github("example", "nix-devops", "b" * 40),
     },
 }
 
@@ -127,6 +127,31 @@ class TestFlakeLock(unittest.TestCase):
         self.assertIsNone(flakelock.engine_rev(STUB, empty))
         self.assertIsNone(flakelock.base_rev(STUB, empty))
         self.assertIsNone(flakelock.engine_rev(KIT, LOCK))
+
+    def test_base_input_by_either_name(self):
+        """An engine that has not renamed its ``devops-nix`` input is read all the same."""
+        self.assertEqual(flakelock.base_input(STUB, LOCK), "nix-devops")
+        for old in flakelock.LEGACY_BASE_INPUTS:
+            with self.subTest(old=old):
+                legacy = copy(LOCK)
+                legacy["nodes"]["stub-nix"]["inputs"][old] = legacy["nodes"][
+                    "stub-nix"
+                ]["inputs"].pop("nix-devops")
+                self.assertEqual(flakelock.base_input(STUB, legacy), old)
+                self.assertEqual(flakelock.base_rev(STUB, legacy), "b" * 40)
+        # The new name wins when both are there.
+        both = copy(LOCK)
+        both["nodes"]["stub-nix"]["inputs"]["devops-nix"] = "old"
+        both["nodes"]["old"] = github("example", "devops-nix", "c" * 40)
+        self.assertEqual(flakelock.base_rev(STUB, both), "b" * 40)
+        # A product's own base input name has no legacy spelling.
+        import dataclasses
+
+        other = dataclasses.replace(
+            STUB, engine=dataclasses.replace(STUB.engine, base_input="core-src")
+        )
+        self.assertEqual(flakelock.base_input(other, both), "core-src")
+        self.assertIsNone(flakelock.base_rev(other, both))
 
     def test_github_pin(self):
         pin = flakelock.locked_pin(STUB, LOCK, "registry")

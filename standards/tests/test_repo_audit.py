@@ -449,6 +449,25 @@ class TestPostMergeBumpRows(AuditCase):
         self.assertEqual(rows["A2"]["detail"], "18.0 and develop have diverged")
 
 
+class TestDaysSince(unittest.TestCase):
+    """A run's age: GitHub's Z stamps, offsets, and a stamp without a zone (read as UTC)."""
+
+    def test_stamps(self) -> None:
+        import datetime as dt
+
+        now = dt.datetime.now(dt.UTC)
+        day_ago = (now - dt.timedelta(days=1)).replace(microsecond=0)
+        for stamp in (
+            day_ago.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            day_ago.isoformat(),
+            day_ago.replace(tzinfo=None).isoformat(),
+        ):
+            with self.subTest(stamp=stamp):
+                self.assertAlmostEqual(audit._days_since(stamp), 1.0, delta=0.01)
+        self.assertEqual(audit._days_since(None), 0.0)
+        self.assertEqual(audit._days_since(""), 0.0)
+
+
 class TestRunTool(unittest.TestCase):
     def test_pinned_tools_run_through_uv_with_skew_allowed(self):
         seen = {}

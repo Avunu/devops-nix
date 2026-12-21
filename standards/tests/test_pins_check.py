@@ -17,31 +17,44 @@ REV = "1" * 40
 OTHER = "2" * 40
 
 
-def lock(rev: str = REV, *, owner: str = OWNER, kind: str = "github") -> dict:
+def lock(
+    rev: str = REV,
+    *,
+    owner: str = OWNER,
+    kind: str = "github",
+    input_name: str = "nix-devops",
+    repo: str = "nix-devops",
+) -> dict:
+    """A flake.lock whose root input ``input_name`` locks ``owner/repo``."""
     node = {
         "locked": {
             "type": kind,
             "owner": owner,
-            "repo": "devops-nix",
+            "repo": repo,
             "rev": rev,
             "narHash": "sha256-x",
         },
-        "original": {"type": kind, "owner": owner, "repo": "devops-nix"},
+        "original": {"type": kind, "owner": owner, "repo": repo},
     }
     return {
         "nodes": {
-            "devops-nix": node,
-            "root": {"inputs": {"devops-nix": "devops-nix"}},
+            input_name: node,
+            "root": {"inputs": {input_name: input_name}},
         },
         "root": "root",
         "version": 7,
     }
 
 
-def pyproject(url_rev: str = REV, *, owner: str = OWNER, extra: str = "") -> str:
+def pyproject(
+    url_rev: str = REV,
+    *,
+    owner: str = OWNER,
+    extra: str = "",
+    repo: str = "nix-devops",
+) -> str:
     url = (
-        f"git+https://github.com/{owner}/devops-nix@{url_rev}"
-        f"#subdirectory=standards{extra}"
+        f"git+https://github.com/{owner}/{repo}@{url_rev}#subdirectory=standards{extra}"
     )
     return (
         "[project]\n"
@@ -57,12 +70,12 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      # {owner}/devops-nix/.github/actions/standards-install@main is a comment
-      - uses: {owner}/devops-nix/.github/actions/standards-install@{rev} # v1.3.0
+      # {owner}/{repo}/.github/actions/standards-install@main is a comment
+      - uses: {owner}/{repo}/.github/actions/standards-install@{rev} # v1.3.0
         with:
           cli: kit-nix
   deps:
-    uses: {owner}/devops-nix/.github/workflows/dependabot-auto-merge.yml@{rev2} # v1.3.0
+    uses: {owner}/{repo}/.github/workflows/dependabot-auto-merge.yml@{rev2} # v1.3.0
 """
 
 
@@ -79,6 +92,7 @@ class PinsCase(unittest.TestCase):
         lock_doc: dict | None = None,
         project: str | None = None,
         workflow: str | None = None,
+        repo: str = "nix-devops",
     ) -> None:
         (self.root / "flake.lock").write_text(json.dumps(lock_doc or lock()))
         tools = self.root / "py" / "kit_nix_tools"
@@ -88,7 +102,7 @@ class PinsCase(unittest.TestCase):
         )
         workflows = self.root / ".github" / "workflows"
         workflows.mkdir(parents=True, exist_ok=True)
-        text = WORKFLOW.format(owner=OWNER, rev=REV, rev2=REV)
+        text = WORKFLOW.format(owner=OWNER, repo=repo, rev=REV, rev2=REV)
         (workflows / "ci.yml").write_text(text if workflow is None else workflow)
 
     def run_main(self, *argv: str) -> tuple[int, str, str]:
@@ -111,7 +125,7 @@ class TestAgreement(PinsCase):
         )
         code, out, _ = self.run_main()
         self.assertEqual(code, 0)
-        self.assertIn(f"devops-nix {REV}: flake.lock, 1 standards-core URL(s)", out)
+        self.assertIn(f"nix-devops {REV}: flake.lock, 1 standards-core URL(s)", out)
         self.assertIn("2 .github reference(s) agree", out)
 
     def test_owner_case_is_ignored(self):
@@ -128,7 +142,7 @@ class TestAgreement(PinsCase):
         self.assertEqual(pins.check(self.root, OWNER).problems, [])
 
     def test_optional_dependencies_count(self):
-        url = f"git+https://github.com/{OWNER}/devops-nix@{REV}#subdirectory=standards"
+        url = f"git+https://github.com/{OWNER}/nix-devops@{REV}#subdirectory=standards"
         self.write(
             project=(
                 '[project]\nname = "x"\nversion = "1"\ndependencies = []\n'
@@ -154,25 +168,121 @@ class TestAgreement(PinsCase):
             [
                 (
                     f"tools/pyproject.toml: pins {OTHER[:12]}, but flake.lock locks"
-                    f" devops-nix {REV[:12]}"
+                    f" nix-devops {REV[:12]}"
                 )
             ],
         )
 
     def test_other_input_and_repository_names(self):
         doc = lock()
-        doc["nodes"]["base"] = doc["nodes"].pop("devops-nix")
+        doc["nodes"]["base"] = doc["nodes"].pop("nix-devops")
         doc["nodes"]["base"]["locked"]["repo"] = "base-kit"
         doc["nodes"]["root"]["inputs"] = {"base": "base"}
         self.write(
             lock_doc=doc,
-            project=pyproject().replace("devops-nix", "base-kit"),
-            workflow=WORKFLOW.format(owner=OWNER, rev=REV, rev2=REV).replace(
-                "devops-nix", "base-kit"
-            ),
+            project=pyproject().replace("nix-devops", "base-kit"),
+            workflow=WORKFLOW.format(
+                owner=OWNER, repo="nix-devops", rev=REV, rev2=REV
+            ).replace("nix-devops", "base-kit"),
         )
         report = pins.check(self.root, OWNER, input_name="base", repo_name="base-kit")
         self.assertEqual((report.problems, len(report.uses)), ([], 2))
+
+
+class TestLegacyNames(PinsCase):
+    """The repository was ``devops-nix`` and, before that, ``python-devops-nix``: a
+    product that has not renamed its input, URL or ``uses:`` lines is still accepted,
+    in any mix of the three spellings (a later release drops the legacy ones)."""
+
+    LEGACY = ("devops-nix", "python-devops-nix")
+
+    def test_a_legacy_input_and_repository(self):
+        for old in self.LEGACY:
+            with self.subTest(old=old):
+                self.write(
+                    lock_doc=lock(input_name=old, repo=old),
+                    project=pyproject(repo=old),
+                    repo=old,
+                )
+                report = pins.check(self.root, OWNER)
+                self.assertEqual(report.problems, [])
+                self.assertEqual(report.input, old)
+                self.assertEqual(len(report.uses), 2)
+                code, out, _ = self.run_main()
+                self.assertEqual(code, 0, out)
+                self.assertIn(f"{old} {REV}: flake.lock, 1 standards-core URL(s)", out)
+
+    def test_a_legacy_input_naming_the_renamed_repository(self):
+        """The input kept its name; the lock was relocked after the rename."""
+        self.write(lock_doc=lock(input_name="devops-nix", repo="nix-devops"))
+        self.assertEqual(pins.check(self.root, OWNER).problems, [])
+
+    def test_a_renamed_input_locking_the_old_repository(self):
+        """The input was renamed; its lock node still names the old repository."""
+        self.write(lock_doc=lock(input_name="nix-devops", repo="devops-nix"))
+        self.assertEqual(pins.check(self.root, OWNER).problems, [])
+
+    def test_the_spellings_mix_across_the_three_pins(self):
+        self.write(
+            lock_doc=lock(input_name="devops-nix", repo="devops-nix"),
+            project=pyproject(repo="nix-devops"),
+            repo="python-devops-nix",
+        )
+        self.assertEqual(pins.check(self.root, OWNER).problems, [])
+
+    def test_a_legacy_name_is_asked_for_explicitly(self):
+        self.write(lock_doc=lock(input_name="devops-nix", repo="devops-nix"))
+        code, out, _ = self.run_main("--input", "devops-nix")
+        self.assertEqual(code, 0, out)
+
+    def test_disagreement_is_still_found_under_a_legacy_name(self):
+        self.write(
+            lock_doc=lock(input_name="devops-nix", repo="devops-nix"),
+            project=pyproject(OTHER, repo="devops-nix"),
+        )
+        self.assertEqual(
+            pins.check(self.root, OWNER).problems,
+            [
+                (
+                    f"py/kit_nix_tools/pyproject.toml: pins {OTHER[:12]}, but flake.lock"
+                    f" locks devops-nix {REV[:12]}"
+                )
+            ],
+        )
+
+    def test_the_new_input_wins_when_both_exist(self):
+        doc = lock(input_name="nix-devops")
+        doc["nodes"]["devops-nix"] = lock(OTHER, input_name="devops-nix")["nodes"][
+            "devops-nix"
+        ]
+        doc["nodes"]["root"]["inputs"]["devops-nix"] = "devops-nix"
+        self.write(lock_doc=doc)
+        report = pins.check(self.root, OWNER)
+        self.assertEqual((report.problems, report.input), ([], "nix-devops"))
+
+    def test_a_foreign_repository_is_still_rejected(self):
+        self.write(
+            lock_doc=lock(input_name="devops-nix", repo="devops-nix"),
+            project=pyproject(repo="other-kit"),
+            repo="other-kit",
+        )
+        problems = pins.check(self.root, OWNER).problems
+        self.assertTrue(any("comes from example/other-kit" in p for p in problems))
+
+    def test_no_input_of_any_name(self):
+        doc = lock()
+        doc["nodes"]["root"]["inputs"] = {}
+        self.write(lock_doc=doc)
+        self.assertIn(
+            "flake.lock: the root has no nix-devops or devops-nix or python-devops-nix"
+            " input",
+            pins.check(self.root, OWNER).problems,
+        )
+
+    def test_a_repository_that_is_not_ours_has_no_other_names(self):
+        self.assertEqual(pins.family("base-kit"), ("base-kit",))
+        self.assertEqual(pins.family("devops-nix")[0], "devops-nix")
+        self.assertEqual(set(pins.family("devops-nix")), set(pins.REPO_NAMES))
 
 
 class TestDisagreement(PinsCase):
@@ -183,31 +293,39 @@ class TestDisagreement(PinsCase):
             [
                 (
                     f"py/kit_nix_tools/pyproject.toml: pins {OTHER[:12]}, but flake.lock"
-                    f" locks devops-nix {REV[:12]}"
+                    f" locks nix-devops {REV[:12]}"
                 )
             ],
         )
         self.assertEqual(self.run_main()[0], 1)
 
     def test_action_differs_from_the_lock(self):
-        self.write(workflow=WORKFLOW.format(owner=OWNER, rev=REV, rev2=OTHER))
+        self.write(
+            workflow=WORKFLOW.format(
+                owner=OWNER, repo="nix-devops", rev=REV, rev2=OTHER
+            )
+        )
         self.assertEqual(
             pins.check(self.root, OWNER).problems,
             [
                 (
                     f".github/workflows/ci.yml:12: pins {OTHER[:12]}, but flake.lock locks"
-                    f" devops-nix {REV[:12]}"
+                    f" nix-devops {REV[:12]}"
                 )
             ],
         )
 
     def test_action_at_a_branch(self):
-        self.write(workflow=WORKFLOW.format(owner=OWNER, rev="main", rev2=REV))
+        self.write(
+            workflow=WORKFLOW.format(
+                owner=OWNER, repo="nix-devops", rev="main", rev2=REV
+            )
+        )
         self.assertEqual(
             pins.check(self.root, OWNER).problems,
             [
                 (
-                    ".github/workflows/ci.yml:8: example/devops-nix is used at"
+                    ".github/workflows/ci.yml:8: example/nix-devops is used at"
                     " 'main', not a 40-hex commit"
                 )
             ],
@@ -219,7 +337,7 @@ class TestDisagreement(PinsCase):
         action.parent.mkdir(parents=True)
         action.write_text(
             "runs:\n  using: composite\n  steps:\n"
-            f"    - uses: {OWNER}/devops-nix/.github/actions/standards-pr-policy"
+            f"    - uses: {OWNER}/nix-devops/.github/actions/standards-pr-policy"
             f"@{OTHER} # v1.3.0\n"
         )
         self.assertEqual(
@@ -227,7 +345,7 @@ class TestDisagreement(PinsCase):
             [
                 (
                     f".github/actions/own/action.yml:4: pins {OTHER[:12]}, but flake.lock"
-                    f" locks devops-nix {REV[:12]}"
+                    f" locks nix-devops {REV[:12]}"
                 )
             ],
         )
@@ -239,7 +357,7 @@ class TestDisagreement(PinsCase):
             [
                 (
                     "no py/**/pyproject.toml declares standards-core @"
-                    " git+https://github.com/example/devops-nix@<sha>"
+                    " git+https://github.com/example/nix-devops@<sha>"
                     "#subdirectory=standards"
                 )
             ],
@@ -247,14 +365,14 @@ class TestDisagreement(PinsCase):
 
     def test_bad_url_shapes(self):
         cases = {
-            "standards-core @ git+https://gitlab.com/example/devops-nix@"
-            + REV: "is not git+https://github.com/example/devops-nix@<sha>",
-            "standards-core @ git+https://github.com/other/devops-nix@"
+            "standards-core @ git+https://gitlab.com/example/nix-devops@"
+            + REV: "is not git+https://github.com/example/nix-devops@<sha>",
+            "standards-core @ git+https://github.com/other/nix-devops@"
             + REV
-            + "#subdirectory=standards": "comes from other/devops-nix",
-            "standards-core @ git+https://github.com/example/devops-nix@"
+            + "#subdirectory=standards": "comes from other/nix-devops",
+            "standards-core @ git+https://github.com/example/nix-devops@"
             + REV: "lacks #subdirectory=standards",
-            "standards-core @ git+https://github.com/example/devops-nix@v1.3.0"
+            "standards-core @ git+https://github.com/example/nix-devops@v1.3.0"
             "#subdirectory=standards": "is pinned to 'v1.3.0', not a 40-hex commit",
         }
         for requirement, text in cases.items():
@@ -275,9 +393,9 @@ class TestDisagreement(PinsCase):
         fork = lock(owner="fork")
         short = lock(rev="abc")
         cases = {
-            "the root has no devops-nix input": no_input,
+            "the root has no nix-devops or devops-nix or python-devops-nix input": no_input,
             "is locked as 'gitlab', not from github": gitlab,
-            "locks fork/devops-nix, not example/devops-nix": fork,
+            "locks fork/nix-devops, not example/nix-devops": fork,
             "has no 40-hex rev": short,
         }
         for text, doc in cases.items():
@@ -330,7 +448,7 @@ class TestReachable(PinsCase):
         self.write(
             lock_doc=lock(rev),
             project=pyproject(rev),
-            workflow=WORKFLOW.format(owner=OWNER, rev=rev, rev2=rev),
+            workflow=WORKFLOW.format(owner=OWNER, repo="nix-devops", rev=rev, rev2=rev),
         )
 
     def test_on_main(self):

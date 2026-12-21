@@ -17,10 +17,10 @@ description: >-
 # of this action sets for the rest of the job (through NIX_CONFIG, so after the Nix
 # installer's step). Then, once there is something to push:
 #
-#   - uses: Avunu/devops-nix/.github/actions/nix-cache@<sha> # main (no release yet)
+#   - uses: Avunu/nix-devops/.github/actions/nix-cache@<sha> # main (no release yet)
 #   - run: nix build .#checks.x86_64-linux.default --print-out-paths > "$RUNNER_TEMP/out"
 #   - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-#     uses: Avunu/devops-nix/.github/actions/nix-cache@<sha> # main (no release yet)
+#     uses: Avunu/nix-devops/.github/actions/nix-cache@<sha> # main (no release yet)
 #     with:
 #       push: ${{ runner.temp }}/out
 #       url: https://cache.example.com/<path>
