@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.0](https://github.com/Avunu/nix-devops/compare/v1.18.0...v1.19.0) (2026-12-21)
+
+
+### Features
+
+* **playwright:** browser test suites for CI, previews and schedules ([#154](https://github.com/Avunu/nix-devops/issues/154)) ([2cd2e3e](https://github.com/Avunu/nix-devops/commit/2cd2e3e097dd51130b3eaa6903cf8291748ca513))
+
 ## [1.18.0](https://github.com/Avunu/nix-devops/compare/v1.17.1...v1.18.0) (2026-12-21)
 
 
