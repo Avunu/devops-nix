@@ -72,6 +72,31 @@ Conventions: [Python environment](conventions.md#python-environment).
 
 Conventions: [JavaScript](conventions.md#javascript).
 
+## Browser tests
+
+| Export | What it does |
+| --- | --- |
+| `lib.playwright.mkSuite { pkgs, label, name, workspace, root ? ".", include ? [ ], exclude ? [ ], config ? "playwright.config.ts", nodeModules ? null, nodejs ? …, playwright ? pkgs.playwright-test, browsers ? defaultBrowsers pkgs, strictVersion ? true }` | A project's Playwright suite as the command `<name>-e2e`. Its arguments go to `playwright test`. The suite's directory (`root` in `workspace`, a path), and any other paths it reads (`include`), are copied without `defaultExcludes` and `exclude`. The target's node_modules (`lib.node.modules`) are linked in with nixpkgs' Playwright in place of the locked copy. The suite runs in a writable copy (`E2E_WORK_DIR`, or a temporary directory), through a config that loads its own through `kit/wrap.mjs`. With `strictVersion`, a `package-lock.json` that locks another minor of `@playwright/test` is refused. `passthru`: `tree`, `modules`, `browsers`, `playwright`, `suiteName`. |
+| `lib.playwright.nixosModule` | `services.e2e.suites.<name> = { package, baseURL, resolve, block, grep ? "@prod", schedule ? "*:0/30", environmentFile, metricsDir, retentionDays ? 7, timeout, extraArgs, environment }`. A timer and a oneshot `e2e-<name>` per suite, run as the `e2e` user, hardened with the `chromium` profile. Each run holds a flock. It writes `/var/lib/e2e/<name>/runs/<time>/`, and `latest` and `latest-failure` point at runs. With `metricsDir`, the run writes `<name>.prom` in its state directory, and root copies it into `metricsDir` after each run (`ExecStopPost=+`). So `metricsDir` can be node_exporter's shared textfile directory, and the `e2e` user never owns it. |
+| `lib.playwright.kit` | The runner's side, in the suite's process. `wrap.mjs` lays the `E2E_*` settings over the suite's config. `summary.mjs` writes `summary.json`. `prometheus.mjs` writes `e2e_last_run_{timestamp_seconds,success,duration_seconds}` and `e2e_tests{project,result}`, each labelled `suite`. `github-summary.mjs` writes `summary.md` and appends it to the job summary. `resolve.cjs` is E2E_RESOLVE for Node. |
+| `lib.playwright.defaultBrowsers pkgs`, `lib.playwright.versionCheck { label, name, dir, playwright }`, `lib.playwright.lockedVersion dir`, `lib.playwright.defaultExcludes` | Chromium's headless shell with DejaVu and Liberation fonts, and nothing else (a headed run passes `browsers`). The version rule. The `@playwright/test` a directory's npm lock installs. The names never copied with a suite. |
+
+The variables, set by the runner or by a product's gate:
+
+| Variable | What it does |
+| --- | --- |
+| `E2E_MODE` | `ci`: the list, github, html, summary and github-summary reporters, and `forbidOnly`. `scheduled`: list, html, summary and prometheus. `dev`, or unset: the suite's own reporters. |
+| `E2E_BASE_URL` | The address the tests open, set on every project. |
+| `E2E_RESOLVE`, `E2E_BLOCK` | `host=address` pairs, and hosts never reached (above). |
+| `E2E_GREP` | A literal tag. The projects no other depends on run only the tests whose title has it. |
+| `E2E_OUTPUT_DIR` | `playwright-report/`, `test-results/`, `summary.json`, `summary.md`. |
+| `E2E_METRICS_DIR`, `E2E_SUITE_NAME` | Where `<suite>.prom` goes, and the `suite` label. |
+| `E2E_WORK_DIR` | The writable copy the suite runs in. |
+
+In CI, the composite action `.github/actions/playwright-report` follows the step that runs the suite. It uploads the report, the traces and the summary as an artifact. When a test failed, it also uploads `failures-<name>`, which check-report comments.
+
+Conventions: [Browser tests](conventions.md#browser-tests).
+
 ## Development shell
 
 | Export | What it does |
