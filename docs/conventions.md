@@ -287,6 +287,30 @@ A JavaScript target is a directory with a `package.json`: an Odoo addon, a Frapp
 -   **Status:** partial: frappe-nix's dev shell installer is its own, with the same manager rule, not `lib.node.command`.
 -   **Check:** the base's `lib-node`. odoo-nix's `node-*` and `node-built`, and frappe-nix's `node-pnpm` and `node-modules`.
 
+## Browser tests
+
+A project's browser tests are a Playwright suite in its own repository, beside the code they test. They run in three places, with one config, from one package that `lib.playwright.mkSuite` builds:
+
+| Where | When | What runs | How it shows |
+| --- | --- | --- | --- |
+| CI, the product's `e2e` gate | every pull request, a required check | every test, against a throwaway stack with the product's demo data | `ci / e2e`: the job summary's table, `::error` annotations on the failing lines, the report and traces as the `e2e` artifact, the check report's comment (`playwright-report`) |
+| the pull request's preview | after the preview is up, not required | the tests tagged `@prod`, inside the preview's container | the preview's own check |
+| production | on a timer, where the host turns it on | the tests tagged `@prod`, inside the application's container | node_exporter metrics (`e2e_*`), the journal, the failed run's report on disk |
+
+### The suite
+
+-   **Convention:** the suite's config is a plain Playwright config, run with `npx playwright test` on a laptop as it is. Nothing in it names CI or a schedule: the runner lays its settings over it from `E2E_*` variables (lib/playwright/kit/wrap.mjs): the address, the reporters, the output directory, the tag filter, the resolver rules. A test that only reads, and needs nothing but a production database and its own sign-in, is tagged `@prod` in its title. Everything else is untagged and runs only where the demo data is. A setup project (a sign-in) is never filtered: the projects that depend on it are.
+
+    Its `@playwright/test` is the minor nixpkgs ships (`--save-exact`), or `mkSuite` refuses it with the command that fixes it. The command always runs nixpkgs' copy, with nixpkgs' Chromium, and never downloads a browser.
+-   **Check:** the base's `lib-playwright` (the kit and the version check) and `lib-playwright-run` (a VM).
+
+### Scheduled runs
+
+-   **Convention:** a scheduled run happens where the application runs, never across the internet. The suite opens the public address (`https://<hostname>`), so redirects, cookies and the application's idea of its own URL are production's. `resolve` sends that name to the application's own loopback TLS listener, on port 443 with a self-signed certificate, for both halves of a test: the browser through Chromium's `--host-resolver-rules`, the test process (`request`, `page.request`) through kit/resolve.cjs. A host that only counts visits, such as analytics or an ad pixel, is listed in `block`.
+
+    A run that reports is the unit's success, whatever the tests found. The metrics carry the result, and the alerts read them. A run that leaves no summary fails the unit. A passing run keeps its `summary.json`. A failed run also keeps its HTML report and traces, for `retentionDays`, at `/var/lib/e2e/<name>/runs/latest-failure`.
+-   **Check:** the base's `lib-playwright-run`: a suite under a name the machine cannot resolve, blocked and unblocked hosts, the metrics, and the reports a passing and a failing run keep.
+
 ## Scaffolder
 
 frappe-nix's `frappe-init` and odoo-nix's `odoo-init`, both Python since frappe-nix#108 and odoo-nix#71.

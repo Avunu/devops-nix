@@ -1,0 +1,80 @@
+name: Playwright report
+description: >-
+  What a browser test run left (lib.playwright, E2E_MODE=ci), made visible: the HTML
+  report and the traces of what failed as an artifact, and the run's Markdown summary as a
+  `failures-*` artifact for check-report when a test failed. The job summary already has
+  the table: the github-summary reporter appends it as the run ends.
+
+# After the step that runs the suite, whatever it ended with:
+#
+#   - name: Browser tests
+#     shell: bash
+#     env:
+#       E2E_MODE: ci
+#       E2E_OUTPUT_DIR: ${{ runner.temp }}/e2e
+#     run: nix run .#e2e
+#   - if: ${{ !cancelled() }}
+#     uses: Avunu/nix-devops/.github/actions/playwright-report@<sha> # vX.Y.Z
+#     with:
+#       output-dir: ${{ runner.temp }}/e2e
+#
+# A trace replays with `npx playwright show-trace <trace.zip>`, or at
+# https://trace.playwright.dev, which opens the file in the browser without uploading it.
+
+inputs:
+  output-dir:
+    description: The run's E2E_OUTPUT_DIR.
+    required: true
+  name:
+    description: The artifacts' name, `<name>` and `failures-<name>`.
+    default: e2e
+  retention-days:
+    description: How long the report artifact is kept.
+    default: "14"
+
+outputs:
+  failed:
+    description: "`true` when the run failed or left no summary."
+    value: ${{ steps.summary.outputs.failed }}
+
+runs:
+  using: composite
+  steps:
+    - id: summary
+      shell: bash
+      env:
+        OUT: ${{ inputs.output-dir }}
+        NAME: ${{ inputs.name }}
+        FAILURES: ${{ runner.temp }}/playwright-report/failures
+      run: |
+        rm -rf "$FAILURES"
+        mkdir -p "$FAILURES"
+        if [ ! -s "$OUT/summary.json" ]; then
+          echo "::error title=browser tests::the run left no summary in $OUT: it did not start, or stopped before reporting"
+          printf '### ❌ Browser tests: %s\n\nThe run left no summary: it did not start, or stopped before reporting. See the job log.\n' "$NAME" > "$FAILURES/$NAME.md"
+          echo failed=true >> "$GITHUB_OUTPUT"
+        elif jq -e '.status != "passed" or .totals.failed > 0' "$OUT/summary.json" > /dev/null; then
+          cp "$OUT/summary.md" "$FAILURES/$NAME.md" 2>/dev/null \
+            || jq -r '"### ❌ Browser tests: \(.suite)\n\n\(.totals.failed) failed (\(.status))."' "$OUT/summary.json" > "$FAILURES/$NAME.md"
+          echo failed=true >> "$GITHUB_OUTPUT"
+        else
+          echo failed=false >> "$GITHUB_OUTPUT"
+        fi
+
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.name }}
+        path: |
+          ${{ inputs.output-dir }}/playwright-report
+          ${{ inputs.output-dir }}/test-results
+          ${{ inputs.output-dir }}/summary.json
+          ${{ inputs.output-dir }}/summary.md
+        retention-days: ${{ inputs.retention-days }}
+        if-no-files-found: ignore
+
+    - if: steps.summary.outputs.failed == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: failures-${{ inputs.name }}
+        path: ${{ runner.temp }}/playwright-report/failures/${{ inputs.name }}.md
+        if-no-files-found: ignore

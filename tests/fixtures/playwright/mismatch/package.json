@@ -1,0 +1,5 @@
+{
+  "name": "playwright-fixture-mismatch",
+  "private": true,
+  "devDependencies": {"@playwright/test": "1.0.0"}
+}
