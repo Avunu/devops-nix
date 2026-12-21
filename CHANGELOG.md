@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.18.0](https://github.com/Avunu/nix-devops/compare/v1.17.1...v1.18.0) (2026-12-21)
+
+
+### Features
+
+* **standards:** rename devops-nix to nix-devops, accepting the old names ([#152](https://github.com/Avunu/nix-devops/issues/152)) ([b9acd3b](https://github.com/Avunu/nix-devops/commit/b9acd3b41f668b296f131490545a48ad18c611b4))
+
+
+### Bug Fixes
+
+* **standards:** reference pdfkiln explicitly instead of overlaying wkhtmltopdf ([#150](https://github.com/Avunu/nix-devops/issues/150)) ([cb223c6](https://github.com/Avunu/nix-devops/commit/cb223c620f62b305ebd5dcafb44d4078c54604f8))
+
 ## [1.17.1](https://github.com/Avunu/devops-nix/compare/v1.17.0...v1.17.1) (2026-12-19)
 
 
