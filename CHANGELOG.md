@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.21.0](https://github.com/Avunu/nix-devops/compare/v1.20.0...v1.21.0) (2026-12-22)
+
+
+### Features
+
+* **nixos:** a maintenance page while the application is away ([#160](https://github.com/Avunu/nix-devops/issues/160)) ([9fc7728](https://github.com/Avunu/nix-devops/commit/9fc7728353bdbe6babf583723b87bd0f9b76067c))
+
+
+### Bug Fixes
+
+* **deps:** bump googleapis/release-please-action ([#158](https://github.com/Avunu/nix-devops/issues/158)) ([7801bec](https://github.com/Avunu/nix-devops/commit/7801becf117ac095b320ea3544184b3560d248ec))
+
 ## [1.20.0](https://github.com/Avunu/nix-devops/compare/v1.19.0...v1.20.0) (2026-12-21)
 
 
