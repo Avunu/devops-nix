@@ -1,6 +1,6 @@
 # lib.nixos.nginx.vhost, run: nginx with a virtual host's extraConfig in front of an
 # application that is up, that is down, and that answers 502 itself. Who gets the
-# "back in a minute" page depends on how nginx carries a status through an error_page,
+# maintenance page depends on how nginx carries a status through an error_page,
 # a named location and an internal redirect, which no reading of the text settles.
 { pkgs, self }:
 let
@@ -92,11 +92,11 @@ checks.script "lib-nixos-nginx-run"
     up http://127.0.0.1:18080/
 
     down() {
-      ask "a page, with the application down" 503 "Back in a minute" -H "$page" 'http://127.0.0.1:18080/any/path?q=1'
+      ask "a page, with the application down" 503 "performing routine maintenance" -H "$page" 'http://127.0.0.1:18080/any/path?q=1'
       grep -qi '^content-type: text/html' head.txt
       grep -qi '^retry-after: 10' head.txt
       grep -qi '^cache-control: no-store' head.txt
-      ask "a form sent" 503 "Back in a minute" -H "$page" -d a=b http://127.0.0.1:18080/web/login
+      ask "a form sent" 503 "performing routine maintenance" -H "$page" -d a=b http://127.0.0.1:18080/web/login
       # Odoo's web client reads 502, and no other status, as a lost connection it retries.
       ask "a client's call" 502 "502 Bad Gateway" -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:18080/web/dataset/call_kw
       ask "a client that names JSON" 502 "502 Bad Gateway" -H 'Accept: application/json' http://127.0.0.1:18080/api
