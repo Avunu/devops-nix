@@ -527,14 +527,15 @@ The pieces in the NixOS modules ([library](library.md#production)), adopted in f
 
     -   `services.nginx = lib.nixos.nginx.serviceDefaults { accessLog = cfg.logging.accessLog; } // { upstreams = …; virtualHosts = …; };` turns nginx on with the recommended proxy and gzip settings and the two logs above;
     -   an upstream is `lib.nixos.nginx.upstream { socketPath, port, address ? "127.0.0.1" }`: the unix socket when the application listens on one, `address:port` otherwise;
-    -   a virtual host starts from `lib.nixos.nginx.vhost { socketPath, extraConfig ? "" }`, which listens on the socket and adds `cloudflareRealIp` when `socketPath` is set and keeps nginx's default listeners otherwise;
+    -   a virtual host starts from `lib.nixos.nginx.vhost { socketPath, extraConfig ? "", backSoon ? true }`, which listens on the socket and adds `cloudflareRealIp` when `socketPath` is set and keeps nginx's default listeners otherwise;
+    -   while the application is not there (a deploy migrating its database), that virtual host answers a request for a page with "Back in a minute", a 503 that reloads itself, in place of nginx's 502 (`lib.nixos.nginx.backSoon`). Any other request keeps the 502: a health probe has to fail, and Odoo's web client retries on exactly that status. A 502 the application itself sends is passed on;
     -   a location that proxies to the application is `lib.nixos.nginx.proxy { pass, viaSocket, websockets ? false, extraConfig ? "" }`. Behind a socket listener it sets `socketProxyHeaders` in place of the recommended settings, ahead of its own lines; `websockets` is NixOS's `proxyWebsockets`;
     -   the location an `X-Accel-Redirect` lands on is `lib.nixos.nginx.internal { alias | extraConfig }`, so a client's own request for that path is a 404 (Frappe's `/protected/`, Odoo's `/web/filestore/` under `x_sendfile`).
 
     The whole chain can be unix sockets: a tunnel connector to nginx's listen socket, nginx to the application's. Each socket follows [unix sockets](#unix-sockets).
 -   **Adopted:** frappe-nix#199 and odoo-nix#104. odoo-nix's application side needs its `odoo_socket` graft, since Odoo binds TCP only.
 -   **Status:** decided.
--   **Check:** the base's `lib-nixos` (each helper's output, and the stub product built from them) and `lib-nixos-migrate` (the stub served through them, on sockets end to end).
+-   **Check:** the base's `lib-nixos` (each helper's output, and the stub product built from them) and `lib-nixos-migrate` (the stub served through them, on sockets end to end). `lib-nixos-nginx-run` runs nginx in front of an application that is up, down and failing, and holds it to who gets the page.
 
 ### NixOS module path
 

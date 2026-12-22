@@ -443,7 +443,15 @@ let
         listen = [ ];
         extraConfig = "client_max_body_size 64m;\n";
       };
-      actual = nixos.nginx.vhost { extraConfig = "client_max_body_size 64m;\n"; };
+      actual = nixos.nginx.vhost {
+        extraConfig = "client_max_body_size 64m;\n";
+        backSoon = false;
+      };
+    };
+    nginx-vhost-back-soon = {
+      # On without being asked for, so a product has it from its next bump.
+      expected = "client_max_body_size 64m;\n" + nixos.nginx.backSoon;
+      actual = (nixos.nginx.vhost { extraConfig = "client_max_body_size 64m;\n"; }).extraConfig;
     };
     nginx-internal = {
       expected = {

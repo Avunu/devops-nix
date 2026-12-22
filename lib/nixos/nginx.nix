@@ -87,6 +87,43 @@ let
       real_ip_header CF-Connecting-IP;
     '';
 
+    # A virtual host's extraConfig that answers with a page while the application is not
+    # there: nginx keeps serving through a deploy that stops the application to migrate
+    # its database, and would say "502 Bad Gateway" for as long.
+    #
+    # Only a request for a page gets it (Accept names text/html, as a browser's
+    # navigation does and its scripts' calls do not). Everything else keeps the 502: a
+    # health probe has to fail, and Odoo's web client reads exactly 502 as a lost
+    # connection, which it retries by itself. The page is a 503, which is what this is,
+    # and which Cloudflare passes on where it puts its own page over an origin's 502.
+    #
+    # Only nginx's own 502, for an upstream that does not answer: one the application
+    # sends is the application's (no proxy_intercept_errors), and a 504 is a request
+    # that was too slow, not an application that is away.
+    #
+    # recursive_error_pages is the server's, not the named location's: nginx reads it
+    # where the first error is, and would answer the second with its own bare 503. The
+    # location's error_page replaces the server's, so its `return 502` ends there.
+    backSoon = ''
+      error_page 502 @back-soon;
+      recursive_error_pages on;
+      location @back-soon {
+        error_page 503 /.back-soon.html;
+        if ($http_accept !~ "text/html") {
+          return 502;
+        }
+        return 503;
+      }
+      location = /.back-soon.html {
+        internal;
+        alias ${./back-soon.html};
+        types { }
+        default_type "text/html; charset=utf-8";
+        add_header Retry-After 10 always;
+        add_header Cache-Control no-store always;
+      }
+    '';
+
     # The proxy headers for a location behind a unix-socket listener. TLS ended
     # at the connector in front, so $scheme is "http" here while the public
     # scheme is https. recommendedProxySettings hardcodes `X-Forwarded-Proto
@@ -120,19 +157,23 @@ let
 
     # A virtual host's `listen` and `extraConfig`: the unix socket and the
     # real-IP block when `socketPath` is set (`cloudflareRealIp`), nginx's
-    # default listeners otherwise. `extraConfig` comes first. Merge the
-    # locations in with `//`.
+    # default listeners otherwise. `extraConfig` comes first. `backSoon` (above)
+    # is on unless turned off. Merge the locations in with `//`.
     vhost =
       {
         socketPath ? "",
         extraConfig ? "",
+        backSoon ? true,
       }:
       let
         viaSocket = socketPath != "" && socketPath != null;
       in
       {
         listen = lib.optional viaSocket { addr = "unix:${socketPath}"; };
-        extraConfig = extraConfig + lib.optionalString viaSocket cloudflareRealIp;
+        extraConfig =
+          extraConfig
+          + lib.optionalString viaSocket cloudflareRealIp
+          + lib.optionalString backSoon self.backSoon;
       };
 
     # A location that proxies to the application. Behind a unix-socket listener
