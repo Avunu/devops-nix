@@ -4,7 +4,7 @@ description: What nix-devops exports, from the secrets toolkit to the NixOS piec
 nav_title: Library
 order: 2
 tags: [reference, nix, lib]
-updated: 2026-12-16
+updated: 2026-12-22
 ---
 
 # Library reference
@@ -161,6 +161,7 @@ Conventions: [Images](conventions.md#images).
 | `.github/workflows/dependabot-auto-merge.yml` | A reusable workflow that auto-merges Dependabot pull requests by a policy the caller passes. A caller pins it by SHA, or by its release tag. With a GitHub App, the App enables auto-merge, so the merge raises a `push`. Its jobs run on GitHub-hosted `ubuntu-latest`, and fetch-metadata runs apart from the job that holds the App's key, which runs only when both fetch-metadata's `policy` and a `diff` job that reads the pull request's diff with `gh` allow it. When either holds a head, a `hold` job turns off, with `GITHUB_TOKEN`, auto-merge an earlier head's run enabled. |
 | `.github/workflows/dependabot-update-branches.yml` | A reusable workflow that brings the Dependabot pull requests that are behind the default branch up to date through the update-branch API. A caller pins it by SHA and runs it on a push to the default branch and on a schedule. Its job holds the App's key, so it runs on GitHub-hosted `ubuntu-latest`. |
 | `.github/actions/pre-commit-autofix` | Runs the caller's fixers (`nix fmt`) and prek hooks over a pull request's branch, pushes what they rewrote, dispatches the workflows the push cannot start, and comments what it did. |
+| `.github/actions/propose-update` | Turns what a scheduled job regenerated into one pull request: commits the `paths` to the job's own `branch`, rebuilt on the checkout's head each run, opens the pull request or updates the open one, dispatches the workflows a `GITHUB_TOKEN` push cannot start, and with `auto-merge` has GitHub merge it once the required checks pass. A branch whose last commit is a person's is left alone. Tested by `.github/workflows/selftest-propose-update.yml`. |
 | `.github/actions/nix-failures` | Markdown from the log of a failed `nix build` or `nix flake check`: each failed derivation with the end of its log, or the evaluation error. |
 | `.github/actions/check-report` | A workflow's last job: comments its jobs' results and the `failures-*` artifacts on the pull request when a job failed, and brings that comment up to date once they pass. |
 | `.github/actions/port-offset` | A port offset of its own for a CI job, exported as the product's `<P>_NIX_PORT_OFFSET`: from a hash of the run and runner, the first offset whose ports (the product's `bases`, and any socket files `sockets` names) nothing on the host holds. For jobs that share a self-hosted host. |

@@ -1,0 +1,26 @@
+name: selftest-propose-update
+
+# .github/actions/propose-update/selftest.sh against a throwaway remote and a stand-in gh: no
+# change, a new pull request, an open one rebuilt and updated, a person's commit left alone,
+# and each refusal. Nothing here writes to GitHub, and no step is given a token.
+
+on:
+  pull_request:
+    paths:
+      - ".github/actions/propose-update/**"
+      - ".github/workflows/selftest-propose-update.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  selftest:
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","nixos"]') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the selftest
+        run: bash .github/actions/propose-update/selftest.sh

@@ -1,0 +1,93 @@
+name: Propose update
+description: >-
+  Turns what a scheduled job regenerated into one pull request: commits the given paths to
+  a branch of the job's own, opens the pull request or brings the open one up to date,
+  dispatches the checks a GITHUB_TOKEN push cannot start, and optionally enables auto-merge.
+
+# docs/conventions.md, CI: a job that regenerates a committed file (a catalog, a pin) proposes
+# the change, it never pushes to the default branch. The caller checks out the base branch,
+# rewrites the files, and ends with this:
+#
+#   permissions:
+#     contents: write # push the branch, enable auto-merge
+#     pull-requests: write # the pull request
+#     actions: write # dispatch the checks
+#   steps:
+#     - uses: actions/checkout@<sha> # v7
+#       with:
+#         persist-credentials: false
+#     - run: nix run .#update-catalog -- --summary "$RUNNER_TEMP/summary.md"
+#     - uses: Avunu/nix-devops/.github/actions/propose-update@<sha> # vX.Y.Z
+#       with:
+#         paths: data/modules.json
+#         branch: standards/module-catalog
+#         title: "fix(module): refresh the module catalog"
+#         body-file: ${{ runner.temp }}/summary.md
+#         auto-merge: squash
+#         dispatch: |
+#           check.yml
+#           pr-policy.yml
+#
+# Nothing happens when the paths are unchanged. The branch is the job's: each run rebuilds it
+# as one commit on the checkout's HEAD and force-pushes it, so an open pull request is never
+# behind for longer than a schedule. A branch whose last commit is somebody else's is left
+# alone, with a warning: a person is working on that pull request.
+#
+# With GITHUB_TOKEN, which every caller has, the push starts no workflow, so `dispatch` names
+# the ones whose checks the base requires; they need `workflow_dispatch`. A merge it makes
+# starts none either: the release workflow's daily cron catches up. Auto-merge is only as safe
+# as the required checks, and as the job that wrote the files: use it where a check, or the
+# generator, refuses what a person would.
+
+inputs:
+  paths:
+    description: The files to commit, one per line, as git pathspecs from the repository root.
+    required: true
+  branch:
+    description: The branch to push, the job's own.
+    required: true
+  title:
+    description: The commit's subject and the pull request's title, a conventional commit.
+    required: true
+  body-file:
+    description: The pull request's body, a Markdown file. Rewritten on each run.
+    required: true
+  base:
+    description: The branch to merge into, which the checkout is of. The run's by default.
+    default: ${{ github.ref_name }}
+  dispatch:
+    description: >-
+      Workflows to run on the branch after the push, one per line, each as `gh workflow run`
+      takes it: the file name, then any `-f input=value`.
+    default: ""
+  auto-merge:
+    description: >-
+      `squash`, `merge` or `rebase` to have GitHub merge the pull request that way once the
+      required checks pass. Empty: a person merges it.
+    default: ""
+  token:
+    description: The token that pushes, opens the pull request and dispatches.
+    default: ${{ github.token }}
+
+outputs:
+  url:
+    description: The pull request, or empty when nothing was pushed.
+    value: ${{ steps.propose.outputs.url }}
+
+runs:
+  using: composite
+  steps:
+    - id: propose
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        PATHS: ${{ inputs.paths }}
+        BRANCH: ${{ inputs.branch }}
+        BASE: ${{ inputs.base }}
+        TITLE: ${{ inputs.title }}
+        BODY_FILE: ${{ inputs.body-file }}
+        DISPATCH: ${{ inputs.dispatch }}
+        AUTO_MERGE: ${{ inputs.auto-merge }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: bash "$GITHUB_ACTION_PATH/propose-update.sh"
