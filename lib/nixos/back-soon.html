@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <meta http-equiv="refresh" content="10">
+    <title>We’ll be back soon</title>
+    <style>
+      :root { color-scheme: light dark; --bg: #f6f7f9; --fg: #1c2330; --dim: #5a6475; --bar: #2f6fde; --track: #dde2ea; }
+      @media (prefers-color-scheme: dark) {
+        :root { --bg: #14181f; --fg: #e8ebf0; --dim: #9aa4b5; --bar: #6b9df5; --track: #2a313c; }
+      }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--fg); font: 1.0625rem/1.55 system-ui, sans-serif; }
+      main { max-width: 27rem; padding: 2rem 1.5rem; }
+      h1 { margin: 0 0 .75rem; font-size: 1.75rem; line-height: 1.2; }
+      p { margin: 0 0 1rem; }
+      .dim { color: var(--dim); font-size: .9375rem; }
+      .track { height: 4px; margin: 1.5rem 0; border-radius: 2px; background: var(--track); overflow: hidden; }
+      .track::before { content: ""; display: block; width: 30%; height: 100%; border-radius: 2px; background: var(--bar); animation: slide 2s ease-in-out infinite alternate; }
+      @keyframes slide { to { transform: translateX(233%); } }
+      @media (prefers-reduced-motion: reduce) { .track::before { animation: none; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>We’ll be back soon</h1>
+      <p>We’re currently performing routine maintenance. Sorry for the inconvenience.</p>
+      <div class="track" aria-hidden="true"></div>
+      <p>Please check back in a minute.</p>
+      <p class="dim">If this message persists, contact the site operator.</p>
+    </main>
+  </body>
+</html>
