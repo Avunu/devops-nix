@@ -3,7 +3,7 @@ title: Conventions
 description: How frappe-nix and odoo-nix name and do the jobs they both do, where each product stands on each decision, and the repository conventions wordpress-nix also follows.
 order: 1
 tags: [conventions, frappe-nix, odoo-nix, wordpress-nix]
-updated: 2026-12-16
+updated: 2026-12-22
 ---
 
 # Conventions
@@ -419,7 +419,7 @@ The leaf pieces inside both devenv modules ([library](library.md#development-she
 ### Menu
 
 -   **Convention:** the umbrella's `ui` (`bench ui`, `odoo ui`) opens the dev shell's TUI, `lib.tui` (python/devtui), on its own interpreter (`lib.python.textual`), never the application's. Its tabs: Home (the banner's spec, with the stack's state and the site's link), Stack (process-compose's processes and logs; start, stop and restart one; start the stack detached; rebuild, which stops it and starts it again from a re-evaluated shell), Commands (the product's command tree as forms) and Store (what the product can add: OCA modules and stacks, Frappe apps). The TUI is a front end: every change is a command line of the product's own, shown before it runs and streamed while it does, so the command line stays the one implementation. Without a terminal it says so and exits 2; when its terminal goes away, SIGHUP or not, it exits 1. In odoo-nix a bare `odoo` at a terminal opens it too; a bare `bench` stays bench's help. The command that adds what the store lists, given no arguments at a terminal, opens the store alone (`--only store`) as its picker: `odoo module add`, `bench install-app`.
--   **Adopted:** odoo-nix#111 (`odoo ui`; the store over data/oca-modules.json and data/oca-bundles.json) and frappe-nix#203 (`bench ui`; in a bench, the store over frappe-nix-tools' frappe-apps.json, refreshed weekly from the marketplace registry and the frappe organisation).
+-   **Adopted:** odoo-nix#111 (`odoo ui`; the store over data/modules.json, refreshed weekly from the accounts and repositories data/sources.toml tracks, and data/oca-bundles.json) and frappe-nix#203 (`bench ui`; in a bench, the store over frappe-nix-tools' frappe-apps.json, refreshed weekly from the marketplace registry and the frappe organisation).
 -   **Status:** decided.
 -   **Check:** the base's `lib-tui` (the app driven headless against a fake process-compose); each product's `tui` drives its own spec and plugin.
 
@@ -734,12 +734,15 @@ The pieces in the NixOS modules ([library](library.md#production)), adopted in f
                 pr-policy.yml
     ```
 
+    **Generated files are proposed, not pushed.** A scheduled job that regenerates a committed file (a catalog, an upstream pin) ends in this repository's `propose-update` action: one pull request on a branch of the job's own, rebuilt on the default branch by each run, with the required checks dispatched on it. It auto-merges (`auto-merge: squash`) only where the generator itself refuses what a reviewer would, because nobody reads the change first: what it takes from a repository outside the org is parsed and never executed, and an outage leaves the file as it was. Otherwise a person merges it. The job runs with `GITHUB_TOKEN`, never the org App's key, since it runs the repository's code.
+
     **Failures are reported on the pull request.** A job that builds Nix tees its log, and on failure the `nix-failures` action turns it into the failed derivations and the end of each one's log, uploaded as a `failures-<job>` artifact. A last `report` job runs the `check-report` action, which comments the jobs' results and those details on the pull request when a job failed, and edits that comment once they pass, so a green pull request gets no comment and a red one that went green does not keep a stale one. A test runner that measures coverage comments its coverage and failed tests the same way, through the `sticky-comment` action.
 -   **Adopted:**
     -   frappe-nix: SHA pins and the `lint`, `flake` and `vm-tests` jobs; the reusable workflow since frappe-nix#159. Its `main` requires the docs check (`build / Check`) and `flake`; `flake` became required on 2026-10-22, after frappe-nix#163 merged with it failing.
     -   odoo-nix: SHA pins, the `lint` job (odoo-nix#76), and `flake`, which builds every check; the reusable workflow since odoo-nix#78. Its `main` requires `flake` and `pr-policy`, since odoo-nix#63 merged red.
     -   This repository: every nix, pre-commit and uv Dependabot pull request auto-merges with the org's GitHub App, a github-actions one waits for a person, and `dependabot-update-branches.yml` keeps them all up to date. The products take both, pinned to the revision that has them: frappe-nix#234, odoo-nix#128 and wordpress-nix#77.
     -   Both, and this repository: `autofix` and the `report` job. frappe-nix's `app-test` comments its `frappe-test` report (coverage, stage verdicts and failed tests) on the app's pull request. odoo-nix measures no coverage yet, so its report is the failures alone.
+    -   `propose-update`: written for odoo-nix's weekly module catalog (`module-catalog.yml`), which auto-merges. frappe-nix's `apps-catalog.yml` and rakazo-nix's `upstream-update.yml` still carry their own copy of the same steps, and a person merges both.
 -   **Status:** partial: frappe-nix's required checks, and the products' move to `dependabot-update-branches.yml` and the App.
 -   **Check:** `ci-pins` (`lib.checks.ciPins`, through [`lib.checks.conventions`](#tests)): every `uses:` in `.github/workflows` and `.github/actions` is pinned by a 40-character SHA with a trailing comment, or a `docker://` image by its sha256 digest, except a local `./` path; where `.github/workflows/actions.lock` exists, a workflow step's exact release tag passes too. It checks that the lock file exists, not what it locks: `gh actions-lock --verify` does that. It cannot tell a version from any other comment. The base runs it on itself. Required checks are repository settings, which no check in the tree can see.
 
