@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.22.0](https://github.com/Avunu/nix-devops/compare/v1.21.0...v1.22.0) (2026-12-23)
+
+
+### Features
+
+* **ci:** add a propose-update action for files a scheduled job regenerates ([#161](https://github.com/Avunu/nix-devops/issues/161)) ([9486148](https://github.com/Avunu/nix-devops/commit/94861486009e69f2dcad51da1abca1a71146b82f))
+* name this repository's binary cache in its flake ([#163](https://github.com/Avunu/nix-devops/issues/163)) ([eb29ac1](https://github.com/Avunu/nix-devops/commit/eb29ac132f7f8dcdf977d2f91a7d750949aad706))
+
 ## [1.21.0](https://github.com/Avunu/nix-devops/compare/v1.20.0...v1.21.0) (2026-12-22)
 
 
