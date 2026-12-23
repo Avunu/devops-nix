@@ -36,7 +36,8 @@ description: >-
 # Nix uses a substituter the flake or NIX_CONFIG names only for a trusted user, or when the
 # daemon lists it in `trusted-substituters`: a GitHub-hosted runner's Nix (the installer
 # action's) trusts the runner's user; a self-hosted runner's host must do one or the other
-# (nix.settings.trusted-users, or the caches' hostname prefix in trusted-substituters).
+# (nix.settings.trusted-users, or each cache's full URL in trusted-substituters: Nix
+# compares the whole URL).
 #
 # Without a nixConfig the caches can be given here instead (`substituters`,
 # `public-keys`); a flake's nixConfig is the one place a developer's machine reads too.
@@ -45,7 +46,7 @@ inputs:
   substituters:
     description: >-
       Caches to read beyond the flake's nixConfig, separated by spaces. Optional; a cache's
-      URL is its read credential, so pass it from a secret if the repository is public.
+      URL is its read credential, so a public repository never names a private one's here.
     default: ""
   public-keys:
     description: Their public keys (`<name>:<base64>`), separated by spaces. Optional.

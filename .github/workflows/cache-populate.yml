@@ -11,7 +11,7 @@ name: cache-populate
 # Pushes authenticate with the job's GitHub OIDC token (the nix-cache action in this
 # repository): no secret writes, and the cache's push rule takes only this repository's
 # main, on push, schedule and workflow_dispatch. The repository holds NIX_CACHE_URL
-# (secret: the URL is the read credential) and the variables NIX_CACHE_AUDIENCE and
+# (a secret, the URL flake.nix names) and the variables NIX_CACHE_AUDIENCE and
 # NIX_CACHE_KEY; until NIX_CACHE_AUDIENCE is set the job is skipped.
 #
 # The runners are check.yml's. A self-hosted runner's Nix reads a cache NIX_CONFIG names only
