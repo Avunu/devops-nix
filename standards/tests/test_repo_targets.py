@@ -77,6 +77,27 @@ class TestTargets(RepoCase):
         t = targets.load(STUB, R, {"repo": R}, {}, profile="minimal")
         self.assertEqual(t.cfg["profile"], "minimal")
 
+    def test_the_lines_are_the_branches_that_integrate_themselves(self):
+        """One per supported version: not a release branch, nor one not opted in."""
+        for branch, kw in (
+            ("develop", {}),
+            ("version-16", {}),
+            ("next", {"integration": "next"}),
+            ("bare", {"opted_in": False}),
+        ):
+            self.clones[(R, branch)] = write_unit(self.tmp / branch, **kw)
+        listed = ["next", "version-16", "bare", "gone", "develop"]
+        entry = {"integration_branch": "develop", "branches": listed}
+        self.assertEqual(targets.lines(STUB, R, entry), ["develop", "next"])
+        # The integration branch has not opted in: nothing further is looked at.
+        entry["integration_branch"] = "bare"
+        self.assertEqual(targets.lines(STUB, R, entry), [])
+
+    def test_one_listed_branch_needs_no_look(self):
+        self.assertEqual(targets.lines(STUB, R, {"branches": ["develop"]}), [])
+        self.assertEqual(targets.lines(STUB, R, {}), [])
+        self.assertEqual(self.cloned, [])
+
     def test_an_uncloneable_target_is_exit_3(self):
         with self.assertRaises(EnvError):
             targets.load(STUB, R, {}, {})

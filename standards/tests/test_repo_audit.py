@@ -76,6 +76,30 @@ class TestRepoAudit(AuditCase):
     def unit(self, extra: str = "") -> None:
         self.clones[(R, None)] = write_unit(self.tmp / f"unit{len(self.cloned)}", extra)
 
+    def test_each_line_has_a_scorecard(self):
+        on = "\n[tool.stub-nix.repo-policy]\nenable = true\n"
+        self.clones[(R, None)] = write_unit(self.tmp / "main", on)
+        self.clones[(R, "develop")] = self.clones[(R, None)]
+        self.clones[(R, "next")] = write_unit(
+            self.tmp / "next", on, branch="next", integration="next"
+        )
+        path = self.tmp / "fleet.json"
+        entry = {"repo": R, "branches": ["develop", "next"]}
+        path.write_text(json.dumps({"schema": 1, "repos": [entry]}))
+        _, out, _ = run_cli(
+            STUB, "repo", "audit", "--all", "--fleet", str(path), "--format", "json"
+        )
+        found = {
+            d["repo"]: {row["id"]: row for row in d["rows"]}
+            for d in json.loads(out)["repos"]
+        }
+        self.assertEqual(list(found), [R, f"{R} (next)"])
+        self.assertEqual(found[R]["A1"]["status"], "green")
+        self.assertEqual(
+            found[f"{R} (next)"]["A1"]["detail"],
+            "next is a further version's branch",
+        )
+
     def test_the_core_rows_and_n_a_for_modules_that_are_off(self):
         self.unit()
         _, rows = self.rows()

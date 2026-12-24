@@ -1,7 +1,8 @@
 """``<cli> repo audit``: the scorecard (DESIGN §7.4).
 
-For each repository: a shallow clone of the integration branch (resolved as
-``repo apply`` resolves it), the checkout's configuration, and the rows below, each
+For each repository, and for each further branch of its fleet entry that is an
+integration branch too (``targets.lines``; a scorecard of its own, ``<repo> (<branch>)``):
+a shallow clone of the integration branch (resolved as ``repo apply`` resolves it), the checkout's configuration, and the rows below, each
 ``green``, ``amber``, ``red``, ``n/a`` (its module is off) or ``unknown`` (the data
 couldn't be read, for example because the token lacks admin). The commands a row runs
 on the clone (``sync --check``) run from the product's tools at the revision the
@@ -9,7 +10,7 @@ checkout's ``flake.lock`` pins, through ``uv tool run`` (``--against latest``: t
 latest release's).
 
 ====  ============  =====================================================================
-A1    repo-policy   the default branch is the integration branch
+A1    repo-policy   the default branch is the integration branch (the main one)
 A2    releases      tags flow: the release branch equals the newest release tag;
                     post-merge-bump: it equals the integration head, or is behind it only
                     by commits whose checks are pending
@@ -80,6 +81,9 @@ class Audit:
     t: targets.Target
     against: str = "pinned"
     cache: dict = field(default_factory=dict)
+    # A further supported version's branch, not the main one. Last: products build an
+    # Audit by position.
+    further: bool = False
 
     @property
     def product(self) -> Product:
@@ -277,6 +281,8 @@ def _days_since(stamp: str | None) -> float:
 
 def a1(a: Audit) -> tuple[str, str]:
     default = info(a).get("default_branch")
+    if a.further:
+        return NA, f"{a.t.integration} is a further version's branch"
     if default == a.t.integration:
         return GREEN, default
     return RED, f"default {default}, integration {a.t.integration}"
@@ -675,13 +681,18 @@ def run(args: argparse.Namespace) -> int:
     code = CLEAN
     try:
         for r, entry in pairs:
-            t = targets.load(product, r, entry, fleet)
-            rows = audit(Audit(t, args.against))
-            results.append((r, rows))
-            if any(row.status in (AMBER, RED) for row in rows):
-                code = DRIFT
-            if args.issue:
-                file_issue(product, args.issue_repo, r, markdown(r, rows))
+            first, *more = targets.lines(product, r, entry) or [""]
+            for branch in (first, *more):
+                listed = targets.on_line(entry, branch) if branch else entry
+                t = targets.load(product, r, listed, fleet)
+                further = branch in more
+                name = f"{r} ({branch})" if further else r
+                rows = audit(Audit(t, args.against, further=further))
+                results.append((name, rows))
+                if any(row.status in (AMBER, RED) for row in rows):
+                    code = DRIFT
+                if args.issue:
+                    file_issue(product, args.issue_repo, name, markdown(name, rows))
     finally:
         targets.cleanup()
     if args.format == "json":

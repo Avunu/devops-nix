@@ -4,7 +4,9 @@ release (DESIGN §7.2).
 The one path by which an engine (or org profile) release reaches a checkout with CI
 callers: the bump rewrites the caller workflows' ``uses:`` SHAs, which a
 ``GITHUB_TOKEN`` can't push, so it runs locally with the user's ``gh`` token (scope
-``workflow``). For each repository, in a temporary clone of its integration branch::
+``workflow``). For each repository, in a temporary clone of its integration branch, and
+of each further branch of its fleet entry that is one too (a repository that supports
+two versions, ``targets.lines``)::
 
     nix flake update <engine input>             # with --to
     nix flake update standards-profile          # with --profile-to (the ref in `profile` set first)
@@ -22,7 +24,7 @@ them.
 By hand, the result is a commit ``chore(deps): <engine input> vX.Y.Z`` (or
 ``chore(deps): standards profile <short rev>``, or both in one subject) on the one
 branch ``standards/<engine input>`` (``standards/profile-<short rev>`` for a profile
-alone), pushed with ``--force-with-lease`` to the head it saw, a pull request against
+alone; ``standards/<branch>/...`` for a further version's), pushed with ``--force-with-lease`` to the head it saw, a pull request against
 the integration branch (edited when it is open already), the old per-release
 ``standards/<engine input>-v*`` pull requests closed, and, unless ``--no-auto-merge``,
 auto-merge under the safety rule (``<cli> ci enable-automerge``): only when the
@@ -487,6 +489,13 @@ def _own_email(root: Path) -> str:
     return m[1] if m else ""
 
 
+def _heads(integration: str, further: bool) -> str:
+    """What the rollout's branches start with: ``standards/``, and for a further
+    version's branch ``standards/<it>/``, so each version has a pull request of its own.
+    The version is not last: a ruleset on ``*.0`` must not take the name for a series."""
+    return f"standards/{integration}/" if further else "standards/"
+
+
 def _dry_run(
     product: Product,
     r: str,
@@ -497,8 +506,10 @@ def _dry_run(
     subject: str,
     branch: str,
     method: str,
+    further: bool = False,
 ) -> str:
     integration = rc.integration
+    where = _heads(integration, further)
     lines = [f"{r} ({integration}):"]
     if args.to:
         lines += [f"  {line}" for line in product.sync.rollout_prepare(root, rc, False)]
@@ -507,11 +518,11 @@ def _dry_run(
     lines += [f"  {' '.join(c)}" for c in cmds]
     lines.append(
         f"  commit 'chore(deps): {subject or 'standards profile <rev>'}' on"
-        f" standards/{branch or 'profile-<rev>'}"
+        f" {where}{branch or 'profile-<rev>'}"
     )
     lines.append("  git push --force-with-lease (not over another author's commits)")
     lines.append(f"  gh pr create --base {integration} (or edit the open one)")
-    if args.to:
+    if args.to and not further:
         lines.append(
             f"  close the open {rolloutpatch.legacy_prefix(product)}* pull requests"
         )
@@ -563,7 +574,15 @@ def _paused(
     return f"{r}: skipped, {head} has commits by {', '.join(others)}"
 
 
-def rollout_one(product: Product, r: str, args: argparse.Namespace) -> str:
+def rollout_one(
+    product: Product,
+    r: str,
+    args: argparse.Namespace,
+    line: str = "",
+    further: bool = False,
+) -> str:
+    """Roll one repository out: its integration branch, or ``line``, a listed branch
+    that is one (``targets.lines``), ``further`` when it is not the main one."""
     from standards_core.ci import automerge
 
     cli = product.identity.cli
@@ -573,9 +592,11 @@ def rollout_one(product: Product, r: str, args: argparse.Namespace) -> str:
     try:
         rc = repoconfig.load(product, root)
     except ConfigError:
-        return f"{r}: skipped, no [tool.{product.identity.table}]"
-    integration = rc.integration
-    if targets.clone_branch(root) != integration:
+        if not line:
+            return f"{r}: skipped, no [tool.{product.identity.table}]"
+        rc = None
+    integration = line or (rc.integration if rc else "")
+    if rc is None or targets.clone_branch(root) != integration:
         sh(["git", "fetch", "-q", "origin", integration], root)
         sh(["git", "checkout", "-q", "-B", integration, f"origin/{integration}"], root)
         rc = repoconfig.load(product, root)
@@ -585,7 +606,9 @@ def rollout_one(product: Product, r: str, args: argparse.Namespace) -> str:
     cmds, subject, branch = plan(product, rc, args.to, args.profile_to)
     method = (rc.cfg.get("repo-policy", {}).get("merge-methods") or ["squash"])[0]
     if args.dry_run:
-        return _dry_run(product, r, rc, root, args, cmds, subject, branch, method)
+        return _dry_run(
+            product, r, rc, root, args, cmds, subject, branch, method, further
+        )
     if args.profile_to:
         set_profile_ref(product, pyproject.config_path(product, root), args.profile_to)
     if args.to:
@@ -601,7 +624,7 @@ def rollout_one(product: Product, r: str, args: argparse.Namespace) -> str:
         branch = branch or f"profile-{rev}"
     if not sh(git_safe("status", "--porcelain"), root).strip():
         return f"{r}: already current"
-    head = f"standards/{branch}"
+    head = f"{_heads(integration, further)}{branch}"
     observed = remote_head(root, head)
     if observed:
         paused = _paused(product, r, root, rc, head, observed, subject, args.to)
@@ -645,7 +668,7 @@ def rollout_one(product: Product, r: str, args: argparse.Namespace) -> str:
         if res.code != 0:
             raise EnvError(f"{r}: gh pr create: {res.stderr.strip()}")
         url = res.stdout.strip().splitlines()[-1] if res.stdout.strip() else ""
-    if args.to and url:
+    if args.to and url and not further:
         closed = close_legacy(product, r, url)
         if closed:
             print(
@@ -693,15 +716,26 @@ def run(args: argparse.Namespace) -> int:
     pairs, _fleet = targets.entries(product, args.repo or [], args.all, args.fleet)
     code = CLEAN
     try:
-        for r, _entry in pairs:
+        for r, entry in pairs:
             try:
                 if args.emit_patch:
                     print(emit_patch(product, r, args))
-                else:
-                    print(rollout_one(product, r, args))
+                    continue
+                found = targets.lines(product, r, entry) or [""]
             except StandardsError as e:
                 code = DRIFT
                 print(f"{product.identity.cli} repo rollout: {r}: {e}", file=sys.stderr)
+                continue
+            for line in found:
+                try:
+                    print(rollout_one(product, r, args, line, line != found[0]))
+                except StandardsError as e:
+                    code = DRIFT
+                    where = f"{r} ({line})" if line else r
+                    print(
+                        f"{product.identity.cli} repo rollout: {where}: {e}",
+                        file=sys.stderr,
+                    )
     finally:
         targets.cleanup()
         _cleanup_env()
