@@ -80,17 +80,8 @@ runs:
       env:
         SUBSTITUTERS: ${{ inputs.substituters }}
         PUBLIC_KEYS: ${{ inputs.public-keys }}
-      run: |
-        set -euo pipefail
-        # NIX_CONFIG is read by every later step's nix. accept-flake-config once a job; the
-        # caches given here each time (the extra- settings add up).
-        conf=()
-        [ -n "${NIX_CONFIG:-}" ] && conf+=("$NIX_CONFIG")
-        grep -qx 'accept-flake-config = true' <<<"${NIX_CONFIG:-}" || conf+=("accept-flake-config = true")
-        [ -n "$SUBSTITUTERS" ] && conf+=("extra-substituters = $SUBSTITUTERS")
-        [ -n "$PUBLIC_KEYS" ] && conf+=("extra-trusted-public-keys = $PUBLIC_KEYS")
-        eof="EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
-        { echo "NIX_CONFIG<<$eof"; printf '%s\n' "${conf[@]}"; echo "$eof"; } >> "$GITHUB_ENV"
+        READ: ${{ github.action_path }}/read.sh
+      run: bash "$READ"
 
     - name: Push to the cache
       if: inputs.push != ''
