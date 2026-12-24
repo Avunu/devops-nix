@@ -1,0 +1,46 @@
+name: Set up Nix
+description: >-
+  A Nix that reads the project's binary caches, on either kind of runner: installs Nix on
+  a GitHub-hosted runner, where a self-hosted one has its own, and accepts the flake's
+  nixConfig for the job's later steps.
+
+# After actions/checkout, in place of the installer's, magic-nix-cache's and nix-cache's steps:
+#
+#   - uses: Avunu/nix-devops/.github/actions/clear-runner@<sha> # vX.Y.Z
+#   - uses: actions/checkout@<sha> # vX.Y.Z
+#   - uses: Avunu/nix-devops/.github/actions/setup-nix@<sha> # vX.Y.Z
+#   - run: nix flake check
+#
+# The caches are the ones the flake's nixConfig names (the nix-cache action says how they are
+# trusted, and pushes to them). Accepting a flake's nixConfig takes every setting in it, so
+# not in a job that holds a secret and evaluates a flake someone else can change.
+
+inputs:
+  magic-nix-cache:
+    description: >-
+      "true" also keeps this job's builds in the repository's GitHub Actions cache, on a
+      GitHub-hosted runner: for a job no binary cache is filled from.
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - if: runner.environment == 'github-hosted'
+      uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      with:
+        determinate: false
+
+    - if: runner.environment == 'github-hosted' && inputs.magic-nix-cache == 'true'
+      uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      with:
+        diagnostic-endpoint: ""
+        # Without a FlakeHub token its login fails, an annotation on every run.
+        use-flakehub: false
+
+    # After the installer. The script and not the nix-cache action: a composite action
+    # cannot name its neighbour by a relative path.
+    - name: Read the flake's caches
+      shell: bash
+      env:
+        READ: ${{ github.action_path }}/../nix-cache/read.sh
+      run: bash "$READ"

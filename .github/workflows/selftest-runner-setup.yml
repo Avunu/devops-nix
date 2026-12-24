@@ -1,0 +1,75 @@
+name: selftest-runner-setup
+
+# The clear-runner and setup-nix actions (docs/library.md):
+#
+#   clear     clear-runner's script against directories made for it, then the action itself
+#             before a checkout, as a job uses it
+#   setup     setup-nix on a self-hosted runner, which has its Nix, and on a GitHub-hosted
+#             one, which it gives one: later steps have a nix that accepts the flake's
+#             nixConfig, set once however often the action runs
+
+on:
+  pull_request:
+    paths:
+      - ".github/actions/clear-runner/**"
+      - ".github/actions/setup-nix/**"
+      - ".github/actions/nix-cache/read.sh"
+      - ".github/workflows/selftest-runner-setup.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  clear:
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","nixos"]') }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the selftest
+        run: bash .github/actions/clear-runner/selftest.sh
+      - name: Leave read-only files, as an interrupted job does
+        run: |
+          mkdir -p "$RUNNER_TEMP/selftest-left/dir" "$GITHUB_WORKSPACE/selftest-left"
+          touch "$RUNNER_TEMP/selftest-left/dir/ro" "$GITHUB_WORKSPACE/selftest-left/ro"
+          chmod -R a-w "$RUNNER_TEMP/selftest-left" "$GITHUB_WORKSPACE/selftest-left"
+      - uses: ./.github/actions/clear-runner
+      - name: The temp dir is cleared and the workspace writable, on a self-hosted runner
+        if: runner.environment != 'github-hosted'
+        run: |
+          [ ! -e "$RUNNER_TEMP/selftest-left" ]
+          [ -w "$GITHUB_WORKSPACE/selftest-left/ro" ]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Checkout cleaned the workspace
+        if: runner.environment != 'github-hosted'
+        run: test ! -e selftest-left
+
+  setup:
+    name: setup (${{ matrix.on }})
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [self-hosted, github-hosted]
+    runs-on: ${{ (matrix.on == 'github-hosted' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || fromJSON('["self-hosted","nixos"]') }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-nix
+        with:
+          magic-nix-cache: "true"
+      - name: Nix accepts the flake's nixConfig
+        run: |
+          set -euo pipefail
+          [ "$(nix config show accept-flake-config)" = true ]
+          nix eval .#lib --apply 'l: l ? checks'
+      - name: A second read adds nothing
+        env:
+          READ: .github/actions/nix-cache/read.sh
+        run: bash "$READ"
+      - run: test "$(grep -c '^accept-flake-config = true$' <<<"$NIX_CONFIG")" = 1
