@@ -176,6 +176,42 @@
             "description": "Seconds Claude Code gives the hook (its first run in a clone installs the hook environments and may enter the dev shell); past it, the command runs unchecked."
           }
         }
+      },
+      "ports": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Carries each merged pull request to the next supported version as a pull request of its own, and ships the port skill (.claude/skills/port/SKILL.md).",
+        "properties": {
+          "enable": {
+            "type": "boolean",
+            "default": false,
+            "description": "Whether the module is on."
+          },
+          "to": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
+            "default": [],
+            "description": "The branches a pull request merged to this line is carried to: the next line only, since each line names its own next. Empty: only a `port <branch>` label ports."
+          },
+          "types": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[a-z]+$" },
+            "default": ["feat", "fix", "perf", "refactor", "revert", "docs", "test"],
+            "description": "The conventional-commit types that port."
+          },
+          "breaking": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether a breaking change ports. Off where the target may not break (a framework's stable line)."
+          },
+          "auto-merge": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether a clean port merges by itself once every gate is green (only where the target branch requires them)."
+          }
+        }
       }
     },
     "profile-ref": {

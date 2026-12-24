@@ -157,6 +157,7 @@ entry.
 | `release.py` | frappe `ci/release.py` | `release_branches`, `_has_check`, `_workflow_exists`, `ensure_ci`, `_pr_list`, `dispatch_ci`, `sweep`, `BOTS`, `FastForward.peeled/_write/run` and its 403 text | `CI_CONTEXTS` → `product.ci.contexts`. `version_scheme`/`frappe_major` → `scheme: VersionScheme` + `cfg` (`tag_problem`). `tag` becomes optional: with no tag, the guard is "the branch equals `sha`". `pilot_assets` → `dispatch_after: tuple[str, ...]`. New: `wait_checks` (§8.2) |
 | `conventional.py` | **new** | — | conventional-commit parsing and bump levels (§8.2) |
 | `bump.py` | **new** | — | the develop+series post-merge bump (§8.2) |
+| `ports.py` | **new** (from web-addons' `backport.yml`) | `Planner`, `finish`, `status`, `file_issues` | the `ports` optional core module's steps (§8.6) |
 | `branches.py` | frappe `ci/branches.py` | all (`is_bot_pr`, `behind_by`, `Updater`) | `BOT_BRANCHES = "standards/"` stays: it is the core's rollout branch prefix |
 | `rolloutpatch.py` | frappe `ci/rolloutpatch.py` | `header_problems`, `path_problem`, `parse_raw`, `entry_problem`, `_canonical`, `_reachable`, `_ref_at`, the decision words, `code_span`, `CONTRACT` (§16.B) | the engine node, repository and branch come from `engine`; the frozen-release move → `ci.rollout_original_move`; the uv, yarn and stamp rules → `ci.rollout_lock_paths` + `ci.rollout_lock_rules`; the `.gitignore`/`__init__` block pair → `ci.rollout_block_markers` and the core's sentinel markers |
 | `drift.py` | frappe `ci/drift.py` | `ls_remote`, `profile_remote`, `_issues`, `keep_issue`, `_version`, `run` | the title `f"{engine.flake_input} v{X} available"`; the commands name `cli`; `defaults.head_version` reads `engine.caller_stem` |
@@ -770,11 +771,12 @@ message keyed on them, stay byte-identical. Conformance (§11.4) validates both 
 
 **Optional core modules.** A module the core ships whole (its manifest fragment, templates, schema, handlers
 and context value) but that no product has to take. `product.CORE_OPTIONAL_MODULES` maps each to the
-handlers it registers; today there is one:
+handlers it registers; today there are two:
 
 | Module | Parameters (default) | Files |
 |---|---|---|
 | `claude-code` | `enable` (false), `timeout` (600) | `.claude/hooks/prek-pre-commit.sh` (whole, executable), its hook group in `.claude/settings.json` (`claude-settings`); §16.C |
+| `ports` | `enable` (false), `to` ([]), `types` (feat, fix, perf, refactor, revert, docs, test), `breaking` (true), `auto-merge` (true) | `.claude/skills/port/SKILL.md` (whole); §8.6 |
 
 A product opts in by listing the module in `Modules.names` (where it wants it in documentation order) and in
 `Modules.core_optional`, and by declaring it in its `modules.schema.json` like a core module (at least
@@ -1678,6 +1680,7 @@ The core supplies these rows:
 | A9 | legacy files from the sync report |
 | A10 | the last nix PR relocked and merged by a bot; the engine and profile current |
 | A11 | a release tag made by a bot; tags flow only, otherwise n/a |
+| A18 | no port open over a week, and no merge of the last two weeks left unported; only for a product that opts into `ports` (§8.6) |
 
 `product.audit_rows` adds rows or replaces a row by id. Rows print sorted by the integer after `A`.
 
@@ -1716,6 +1719,9 @@ after its `after` step (extra steps after the same step keep their order; `""` p
 | `dispatch-ci` | `dispatched` | |
 | `sweep` | `dispatched` | |
 | `update-branches` | `updated` | |
+| `port-plan` | `targets` (space-separated) | **new** (§8.6): `--pr` (req.), `--again`, `--file-issues`; reads only, but for the issues |
+| `port-finish` | — | **new** (§8.6): `--pulls` (req.), `--merge-method` |
+| `port-status` | `state` | **new** (§8.6): `--head-branch` (req.), `--merge-method`; `green`, `pending`, `failed`, `draft` or `closed` |
 | `fast-forward` | `moved` = `true` / `pending` / `false` | |
 | `bump` | `bumped` (comma-separated units), `sha` | **new** |
 | `drift` | — | |
@@ -1915,6 +1921,7 @@ Every action:
 | `standards-release-ff` | `cli`, `release-branch` (req.), `sha` (`github.sha`), `tag` (`""`), `version-scheme` (`""` → the checkout's), `tag-prefix` (`""` → the checkout's), `bump` (`false`), `base` (`""` → `origin/<release-branch>`), `wait-checks` (`0`), `token` (req.: an App token for a push or a workflow-file move), `git-user` (`""` → the token's bot), `dry-run` (`false`) | With `bump`: `<cli> ci bump --base … --push`, then fast-forward to the new sha. Without it: `<cli> ci fast-forward …`, with `--version-scheme` and `--tag-prefix` when given. Outputs `moved`, `bumped` |
 | `standards-deps-automerge` | `cli`, `integration` (req.), `gates` (`""` → the checkout's), `merge-method` (`squash`), `policy` (`decision-table`), `params` (`""`, newline `k=JSON`), `engine-repo` (`""`), `relock` (`""`), `moved` (`""`), `token`, `head-sha` (the event's head) | Runs `dependabot/fetch-metadata` (SHA-pinned v3, with `github.token`, never `token`), then `<cli> ci automerge --pr-url … --head-sha … --ecosystem … --update-type … --dependency-group … --dependency-names … --directory …`; `--head-sha` (passed only when `<cli> ci automerge --help` lists it, so a CLI on an older standards-core still runs) makes `gh pr merge --auto` pass `--match-head-commit`, which GitHub checks when it enables auto-merge; a verdict that labels the PR for review turns off auto-merge an earlier head enabled. Output `result` |
 | `standards-update-branches` | `cli`, `integration` (req.), `dispatch-ci` (`false`), `contexts` (`""`, newline `CHECK=WORKFLOW`), `limit` (`10`), `token` | `<cli> ci update-branches …`. Output `updated` |
+| `standards-port` | `cli`, `pull-request` (req.), `again` (`false`), `merge-method` (`squash`), `working-directory` (`.`), `token` (req., an App token) | `<cli> ci port-plan … --file-issues`, then `korthout/backport-action` (SHA-pinned) with the plan's targets, then `<cli> ci port-finish`. Outputs `targets`, `created` |
 | `standards-fleet-audit` | `cli`, `fleet` (req.), `issue-repo` (`""`), `against` (`pinned`), `audit-token` (req., read-only), `issue-token` (`github.token`) | `<cli> repo audit --all --fleet … --format md --out "$RUNNER_TEMP/scorecard.md" [--issue --issue-repo …]` with `GH_TOKEN=<audit-token>` and `<P>_ISSUE_TOKEN=<issue-token>`. Appends to `$GITHUB_STEP_SUMMARY`; exit is the audit's |
 
 `selftest-standards.yml` (pull requests touching `standards/` or `.github/actions/standards-*`):
@@ -1924,6 +1931,33 @@ Every action:
 3. runs `standards-release-ff` with `dry-run: true` against a throwaway ref;
 4. runs `<cli> ci verdict` for each recorded fetch-metadata case;
 5. runs `standards-update-branches` with `limit: 1` against a repository with no bot PRs (no-op).
+
+### 8.6 Ports between supported versions
+
+The optional core module `ports` (§4.2) carries a merged pull request to the next supported version's branch as a
+pull request of its own. `docs/branching.md` is the model; `ci/ports.py` the rules, and their reasons.
+
+- **Configuration is per line.** Each version's branch has its own checkout configuration, so `ports.to` names only
+  that line's next hop. A port that merges there is a merged pull request like any other, and moves on.
+- **The plan** (`Planner.plan`) is one of three answers per target: port, skip with a reason, or `missing` (an issue).
+  `port <branch>` labels add targets whatever the type; `no-port` drops the declared ones. A change is never carried to
+  a branch that holds a commit it came from: the `(cherry picked from commit …)` lines, and the merges its
+  `port/<target>/<number>` branch leads back to, because the action commits a conflict without that line.
+- **Units.** `ci.port_unit_file` (`"__manifest__.py"`; `""`: none) marks a top-level directory as a unit. A pull
+  request whose every unit the target lacks is an issue labelled `port-migrate`.
+- **Auto-merge** is `automerge.enable`'s, with its safety rule, never the cherry-pick action's switch, which merges at
+  once where nothing is required. `port-finish` turns it on for a clean port, `port-status` for one that was fixed.
+- **Labels** (`ci.PORT_LABELS`, only for a product that opts in): `port-needs-work` is the one signal an agent acts on.
+  Whoever takes the port removes it, so a later failure adds it again and raises a new event. `port-needs-human` stops
+  that, and `needs-review` stops the merge.
+- **The skill** (`templates/ports/port/SKILL.md`) has no template syntax: its folder is a skill as it stands, so an
+  agent platform can install it from this repository.
+- **The product's part**: a reusable workflow (`standards-install`, then `standards-port` when a pull request merges or
+  is labelled `port …`, and `<cli> ci port-status` on the `workflow_run` of its CI for `port/**` branches), its caller's
+  template, and `ports` in `Modules` and `modules.schema.json`.
+
+`tests/test_ports.py` covers the rules, the labels and merges, the module's files and audit row A18. The cherry-pick
+itself runs only on GitHub.
 
 ---
 

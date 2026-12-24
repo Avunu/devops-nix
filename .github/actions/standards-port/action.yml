@@ -1,0 +1,123 @@
+name: Port a merged pull request to the next version
+description: >-
+  Carries a merged pull request to the branches `<cli> ci port-plan` names: cherry-picks
+  it onto each as a pull request of its own, labels a conflicted one for an agent or a
+  person, and turns auto-merge on for a clean one under the safety rule.
+
+# A product's job when a pull request merges, or gets a `port <branch>` label after it
+# merged (standards/DESIGN.md §8.5, §8.6). After standards-install, from a checkout of
+# the branch the pull request merged to, made with `token` and its credentials kept
+# (the cherry-pick pushes with them):
+#
+#   - uses: <owner>/nix-devops/.github/actions/standards-port@<sha> # vX.Y.Z
+#     with:
+#       cli: kit-nix
+#       pull-request: ${{ inputs.pull-request || github.event.pull_request.number }}
+#       token: ${{ steps.app-token.outputs.token }}
+#
+# Run it on `pull_request`, never `pull_request_target`: a fork's pull request then
+# reaches no secret, and is ported by hand (workflow_dispatch) instead. The token is a
+# GitHub App's with Contents, Pull requests and Workflows write (a ported change may
+# touch a workflow) and Issues write (labels, and the issue for a unit a version does
+# not have); GITHUB_TOKEN's pushes would start no checks on the port.
+#
+# A port's branch is `port/<target>/<number>`: it ends in a number, because a ruleset
+# for series branches (`*.0`) would match one that ends in the target.
+
+inputs:
+  cli:
+    description: The product's console script (`kit-nix`).
+    required: true
+  pull-request:
+    description: The merged pull request's number.
+    required: true
+  again:
+    description: "`true`: port again where an earlier port was closed or merged."
+    default: "false"
+  merge-method:
+    description: How auto-merge merges a clean port.
+    default: squash
+  working-directory:
+    description: The checkout's directory in the workspace (its configuration is read there).
+    default: "."
+  token:
+    description: The GitHub App's token.
+    required: true
+
+outputs:
+  targets:
+    description: The branches it ported to, space-separated.
+    value: ${{ steps.plan.outputs.targets }}
+  created:
+    description: The numbers of the pull requests it opened, space-separated.
+    value: ${{ steps.pick.outputs.created_pull_numbers }}
+
+runs:
+  using: composite
+  steps:
+    - id: plan
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        CLI: ${{ inputs.cli }}
+        GH_TOKEN: ${{ inputs.token }}
+        PR: ${{ inputs.pull-request }}
+        AGAIN: ${{ inputs.again }}
+      run: |
+        set -euo pipefail
+        fail() {
+          echo "::error title=standards-port::$*"
+          exit 1
+        }
+        [[ "$CLI" =~ ^[a-z][a-z0-9-]*$ ]] || fail "cli must be a console script name, not '$CLI'"
+        [[ "$PR" =~ ^[1-9][0-9]*$ ]] || fail "pull-request must be a number, not '$PR'"
+        args=(ci port-plan --pr "$PR" --file-issues)
+        case "$AGAIN" in
+          true) args+=(--again) ;;
+          false) ;;
+          *) fail "again must be true or false, not '$AGAIN'" ;;
+        esac
+        "$CLI" "${args[@]}"
+
+    - id: pick
+      if: steps.plan.outputs.targets != ''
+      uses: korthout/backport-action@9dce6d167545b056008566103faa694b173d3b3f # v5.1.0
+      with:
+        github_token: ${{ inputs.token }}
+        source_pr_number: ${{ inputs.pull-request }}
+        target_branches: ${{ steps.plan.outputs.targets }}
+        # The plan is the only source of targets: no label is read here.
+        label_pattern: ""
+        branch_name: port/${target_branch}/${pull_number}
+        # The conventional title pr-policy and release-please read.
+        pull_title: ${pull_title}
+        pull_description: |-
+          Carries #${pull_number} to `${target_branch}`.
+
+          It merges by itself when its checks pass. With a conflict or a failing check it is labelled `port-needs-work` instead: finish it with the `port` skill, or close it if this version does not need the change.
+        copy_labels_pattern: '^(?!port |port-|no-port|needs-review|autorelease).*'
+        add_author_as_assignee: true
+        comment_style: summary
+        experimental: '{"conflict_resolution": "draft_commit_conflicts"}'
+
+    - if: steps.pick.outputs.created_pull_numbers != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        CLI: ${{ inputs.cli }}
+        GH_TOKEN: ${{ inputs.token }}
+        CREATED: ${{ steps.pick.outputs.created_pull_numbers }}
+        MERGE_METHOD: ${{ inputs.merge-method }}
+      run: |
+        set -euo pipefail
+        "$CLI" ci port-finish --pulls "$CREATED" --merge-method "$MERGE_METHOD"
+
+    # Some targets opened, some not: the run goes red once the opened ones are handled.
+    - if: steps.pick.outputs.was_successful == 'false'
+      shell: bash
+      env:
+        PR: ${{ inputs.pull-request }}
+        BY_TARGET: ${{ steps.pick.outputs.was_successful_by_target }}
+      run: |
+        echo "::error title=standards-port::#$PR was not ported everywhere: $BY_TARGET"
+        exit 1

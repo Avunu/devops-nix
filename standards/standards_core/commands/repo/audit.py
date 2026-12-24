@@ -21,6 +21,9 @@ A9    (always)      no legacy files (the retire rules)
 A10   dependabot    the last nix bump merged by a bot with its relock; the engine and the
                     profile current
 A11   releases      a release tag exists, released by a bot (tags flow only)
+A18   ports         no port open for more than a week, and no pull request merged in the
+                    last two weeks whose port was never opened (a product that opts into
+                    the ports module)
 ====  ============  =====================================================================
 
 A product adds rows, or replaces one by id, through ``Product.audit_rows``; rows print
@@ -526,6 +529,39 @@ def a11(a: Audit) -> tuple[str, str]:
     return AMBER, f"{name} released by {author}"
 
 
+PORT_DAYS = 7  # an open port older than this is stuck
+UNPORTED_DAYS = 14  # how far back a merge without its port is looked for
+
+
+def a18(a: Audit) -> tuple[str, str]:
+    from standards_core.ci import ports
+
+    integration = a.t.integration
+    listed = github.get(f"repos/{a.r}/pulls?state=open&per_page=100", paginate=True)
+    notes = [
+        f"#{pr['number']} to {pr['base']['ref']} open"
+        f" {int(_days_since(pr.get('created_at')))} days"
+        for pr in listed or []
+        if (pr["head"]["ref"] or "").startswith(ports.BRANCH_PREFIX)
+        and _days_since(pr.get("created_at")) > PORT_DAYS
+    ]
+    planner = ports.Planner(a.product, a.r, a.t.cfg[ports.MODULE])
+    closed = github.get(
+        f"repos/{a.r}/pulls?state=closed&base={integration}&sort=updated"
+        "&direction=desc&per_page=30"
+    )
+    for pr in closed or []:
+        # The first day is the workflow's.
+        if not pr.get("merged_at") or not (
+            1 < _days_since(pr["merged_at"]) <= UNPORTED_DAYS
+        ):
+            continue
+        targets_left = planner.plan(pr).targets
+        if targets_left:
+            notes.append(f"#{pr['number']} not ported to {', '.join(targets_left)}")
+    return (AMBER if notes else GREEN), "; ".join(notes)
+
+
 CORE_ROWS: dict[str, RowSpec] = {
     "A1": RowSpec("default branch is the integration branch", "repo-policy", a1),
     "A2": RowSpec("release branch at the newest release", "releases", a2),
@@ -542,6 +578,10 @@ CORE_ROWS: dict[str, RowSpec] = {
 }
 
 
+# Only a product with the optional module `ports` has this row.
+PORTS_ROW = RowSpec("merged changes reach the next version", "ports", a18)
+
+
 def _row_number(rid: str) -> tuple[int, str]:
     try:
         return int(rid.removeprefix("A")), rid
@@ -551,7 +591,8 @@ def _row_number(rid: str) -> tuple[int, str]:
 
 def row_specs(product: Product) -> list[tuple[str, RowSpec]]:
     """The core rows with ``product.audit_rows`` over them, by the number after A."""
-    rows = {**CORE_ROWS, **product.audit_rows}
+    opted = {"A18": PORTS_ROW} if "ports" in product.modules.core_optional else {}
+    rows = {**CORE_ROWS, **opted, **product.audit_rows}
     return sorted(rows.items(), key=lambda kv: _row_number(kv[0]))
 
 

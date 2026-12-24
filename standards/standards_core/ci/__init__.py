@@ -14,6 +14,8 @@ through ``common.github``.
 - ``conventional`` and ``bump``: conventional-commit levels and the post-merge bump;
 - ``branches``: ``update-branches``, which keeps bot PRs up to date with the integration
   branch;
+- ``ports``: ``port-plan``, ``port-finish`` and ``port-status``, which carry a merged pull
+  request to the next supported version;
 - ``drift``: the nightly reminders that the engine or the org profile moved.
 """
 
@@ -41,6 +43,9 @@ CORE_STEPS: tuple[str, ...] = (
     "dispatch-ci",
     "sweep",
     "update-branches",
+    "port-plan",
+    "port-finish",
+    "port-status",
     "fast-forward",
     "bump",
     "drift",
@@ -61,10 +66,23 @@ CORE_LABELS: Mapping[str, tuple[str, str, str]] = {
     ),
 }
 
+# The labels of the optional core module `ports`, for a product that opts into it.
+PORT_LABELS: Mapping[str, tuple[str, str, str]] = {
+    "port-needs-work": (
+        "d93f0b",
+        "A port with a conflict or a failing check; an agent may take it",
+        "ports",
+    ),
+    "port-needs-human": ("b60205", "A port an agent gave up on", "ports"),
+    "port-migrate": ("c5def5", "A unit a supported version does not have", "ports"),
+    "no-port": ("ededed", "Not carried to the other supported versions", "ports"),
+}
+
 
 def labels(product: Product) -> dict[str, tuple[str, str, str]]:
     """The core's labels with the product's (``ci.labels``) over them."""
-    return {**CORE_LABELS, **product.ci.labels}
+    ports = PORT_LABELS if "ports" in product.modules.core_optional else {}
+    return {**CORE_LABELS, **ports, **product.ci.labels}
 
 
 def output(**values: str) -> None:

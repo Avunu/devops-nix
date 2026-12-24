@@ -70,7 +70,7 @@ CORE_MODULES: tuple[str, ...] = (
 # into one by listing it in both ``Modules.names`` and ``Modules.core_optional``; only
 # then does it get the module's manifest fragment, templates, schema and handlers.
 CORE_OPTIONAL_MODULES: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {"claude-code": ("claude-settings",)}
+    {"claude-code": ("claude-settings",), "ports": ()}
 )
 # Names the core registers itself, which a product's mappings may not shadow (§3.2).
 CORE_VERSION_SCHEMES: tuple[str, ...] = ("semver",)
@@ -623,6 +623,9 @@ class CiConfig:
     # (begin line, end line) pairs of the product's own managed blocks in a `blocks`
     # file: the text outside them may only lose lines in a rollout.
     rollout_block_markers: tuple[tuple[str, str], ...] = ()
+    # the file that marks a top-level directory as a unit ("__manifest__.py"), for
+    # `ci port-plan` (§8.6); "" → no units: a port never waits for one to be migrated
+    port_unit_file: str = ""
 
 
 # --- the product --------------------------------------------------------------------
