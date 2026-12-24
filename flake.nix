@@ -12,10 +12,10 @@
     };
   };
 
-  # This repository's own cache, filled by .github/workflows/cache-populate.yml: whoever can
-  # read the repository can read it. Nix takes a nixConfig only from the flake it is run on.
+  # This repository's own cache, public, filled by .github/workflows/cache-populate.yml.
+  # Nix takes a nixConfig only from the flake it is run on.
   nixConfig = {
-    extra-substituters = [ "https://cache.avunu.io/12605e8fa7a2affca44285875300d69f" ];
+    extra-substituters = [ "https://cache.avunu.io/nix-devops" ];
     extra-trusted-public-keys = [ "nix-devops-1:yB/UIHsKLQXLTkDUo+pIbsDj1R9gpKsjqVpR7ZHu1gE=" ];
   };
 

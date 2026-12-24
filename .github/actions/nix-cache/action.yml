@@ -5,7 +5,8 @@ description: >-
   token: no repository secret.
 
 # The caches are a cluster's `niks3` app (nixos-cluster-orchestration, README "Project
-# caches"): each at https://cache.<domain>/<random path>/, the path its read credential.
+# caches"): each at https://cache.<domain>/<random path>/, the path its read credential, and a
+# public one at https://cache.<domain>/<its name>/ too.
 # The project commits that URL and the cache's key in its flake:
 #
 #   nixConfig = {
@@ -45,8 +46,8 @@ description: >-
 inputs:
   substituters:
     description: >-
-      Caches to read beyond the flake's nixConfig, separated by spaces. Optional; a cache's
-      URL is its read credential, so a public repository never names a private one's here.
+      Caches to read beyond the flake's nixConfig, separated by spaces. Optional; a private
+      cache's URL is its read credential, so a public repository never names a private one's here.
     default: ""
   public-keys:
     description: Their public keys (`<name>:<base64>`), separated by spaces. Optional.
