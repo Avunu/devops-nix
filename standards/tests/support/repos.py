@@ -32,9 +32,11 @@ def write_unit(
     opted_in: bool = True,
     branch: str = "develop",
     profile: str = "recommended",
+    integration: str = "",
 ) -> Path:
     """A stub checkout in a git repository at ``root``, opted in with ``repo =
-    example/demo_unit`` and ``extra`` table lines (or not opted in at all)."""
+    example/demo_unit`` and ``extra`` table lines (or not opted in at all);
+    ``integration`` is its ``integration-branch``, when not the default."""
     root.mkdir(parents=True, exist_ok=True)
     git(root, "init", "-q", "-b", branch)
     text = PYPROJECT.replace("{profile}", profile)
@@ -43,6 +45,9 @@ def write_unit(
             text.replace("[tool.stub-nix]\n", f'[tool.stub-nix]\nrepo = "{R}"\n', 1)
             + extra
         )
+        if integration:
+            line = f'[tool.stub-nix]\nintegration-branch = "{integration}"\n'
+            text = text.replace("[tool.stub-nix]\n", line, 1)
     else:
         text = text[: text.index("[tool.stub-nix]")]
     (root / "pyproject.toml").write_text(text)

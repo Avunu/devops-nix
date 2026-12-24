@@ -546,6 +546,46 @@ class TestRolloutByHand(OriginCase):
         ]
         self.gh.cli_results[("pr", "create")] = Result(0, f"{PR9}\n")
 
+    def test_each_line_gets_a_pull_request_of_its_own(self):
+        """develop and next, both integration branches: two branches, two bases."""
+        work = self.tmp / "next"
+        subprocess.run(["git", "clone", "-q", str(self.origin), str(work)], check=True)
+        git(work, "checkout", "-q", "-b", "next")
+        write_unit(work, branch="next", integration="next")
+        git(work, "push", "-q", "origin", "next")
+        self.clones[(R, "develop")] = self.clone
+        self.clones[(R, "next")] = work
+        # Each rollout clones afresh.
+        fresh = iter(range(9))
+
+        def clone(product, repo, branch=None, depth=1):
+            if branch:
+                return self.clones.get((repo, branch))
+            dest = self.tmp / f"fresh{next(fresh)}"
+            subprocess.run(
+                ["git", "clone", "-q", str(self.origin), str(dest)], check=True
+            )
+            return dest
+
+        further = "standards/next/stub-nix"
+        self.gh.routes[("GET", OPEN.replace(HEAD, further))] = []
+        path = self.tmp / "fleet.json"
+        entry = {"repo": R, "branches": ["develop", "next"]}
+        path.write_text(json.dumps({"schema": 1, "repos": [entry]}))
+        with mock.patch.object(targets, "clone", side_effect=clone):
+            code, text = self.run_rollout("--fleet", str(path))
+        self.assertEqual(code, 0, text)
+        creates = [c for c in self.gh.cli_calls if c[:2] == ("pr", "create")]
+        self.assertEqual(
+            [(c[c.index("--base") + 1], c[c.index("--head") + 1]) for c in creates],
+            [("develop", HEAD), ("next", further)],
+        )
+        for branch, base in ((HEAD, "develop"), (further, "next")):
+            parent = git(self.origin, "rev-parse", f"{branch}^").strip()
+            self.assertEqual(parent, git(self.origin, "rev-parse", base).strip())
+        closes = [c for c in self.gh.cli_calls if c[:2] == ("pr", "close")]
+        self.assertEqual(len(closes), 1, "the old pull requests are closed once")
+
     def run_rollout(self, *extra: str, product=ROLLOUT_STUB) -> tuple[int, str]:
         code, out, err = run_cli(
             product, "repo", "rollout", "--repo", R, "--to", "v1.2.0", *extra
