@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.24.0](https://github.com/Avunu/nix-devops/compare/v1.23.0...v1.24.0) (2026-12-24)
+
+
+### Features
+
+* **standards:** audit and roll out every supported version's branch ([#169](https://github.com/Avunu/nix-devops/issues/169)) ([1c9dae9](https://github.com/Avunu/nix-devops/commit/1c9dae94ff5a89fbce7e63223fa64a801062efb6))
+* **standards:** port merged pull requests to the next supported version ([#167](https://github.com/Avunu/nix-devops/issues/167)) ([becde22](https://github.com/Avunu/nix-devops/commit/becde227ca94864f84eacdb6bf2143d7707bc806))
+
 ## [1.23.0](https://github.com/Avunu/nix-devops/compare/v1.22.0...v1.23.0) (2026-12-24)
 
 
