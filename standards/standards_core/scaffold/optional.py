@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from standards_core.scaffold import claude_code
+from standards_core.scaffold import claude_code, ports
 from standards_core.scaffold.context import ns
 
 if TYPE_CHECKING:
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 # module → (its handlers, its context key, its context value)
 _MODULES: dict[str, Any] = {
     claude_code.MODULE: (claude_code.handlers, claude_code.KEY, claude_code.context),
+    ports.MODULE: (ports.handlers, ports.KEY, ports.context),
 }
 
 

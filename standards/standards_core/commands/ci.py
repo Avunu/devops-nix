@@ -22,6 +22,9 @@ step                    prints                                      ``$GITHUB_OU
 ``dispatch-ci``         each dispatch                               ``dispatched``
 ``sweep``               each dispatch                               ``dispatched``
 ``update-branches``     what it did to each bot PR that was behind  ``updated``
+``port-plan``           each target, or why it is left out          ``targets``
+``port-finish``         what it did with each port just opened      —
+``port-status``         ``green`` | ``pending`` | ``failed`` | …    ``state``
 ``fast-forward``        ``<branch> = [<tag> = ]<sha>``              ``moved``
 ``bump``                each unit's new version                     ``bumped``, ``sha``
 ``drift``               one line per issue                          —
@@ -343,6 +346,80 @@ def run_update_branches(args: argparse.Namespace) -> int:
         limit=args.limit,
     ).run()
     output(updated=",".join(f"{n}:{what}" for n, what in done.items()))
+    return CLEAN
+
+
+def _ports(args: argparse.Namespace) -> RepoConfig:
+    from standards_core.ci import ports
+
+    if ports.MODULE not in args.product.modules.core_optional:
+        raise ConfigError(f"{args.product.identity.name} has no ports module")
+    rc = _checkout(args.product)
+    if not rc.modules.get(ports.MODULE):
+        raise ConfigError("ports is off: there is nowhere to port to")
+    return rc
+
+
+def run_port_plan(args: argparse.Namespace) -> int:
+    from standards_core.ci import output, ports
+
+    rc = _ports(args)
+    name = _repo(args)
+    pr = ports.pull(name, args.pr)
+    line, base = rc.cfg.get("integration-branch", ""), pr["base"]["ref"]
+    if line and base != line:
+        raise ConfigError(
+            f"#{args.pr} merged to {base}, and this checkout is {line}'s: run it from"
+            f" {base}, whose ports.to says where its changes go"
+        )
+    planner = ports.Planner(args.product, name, rc.cfg[ports.MODULE])
+    plan = planner.plan(pr, again=args.again)
+    for target in plan.targets:
+        print(f"{target}: port")
+    for target, units in plan.missing.items():
+        print(f"{target}: has no {', '.join(units)}")
+    for target, why in plan.skipped.items():
+        print(f"{target}: skipped, {why}")
+    if args.file_issues:
+        for title in ports.file_issues(args.product, name, plan):
+            print(f"filed: {title}")
+    output(targets=" ".join(plan.targets))
+    return CLEAN
+
+
+def run_port_finish(args: argparse.Namespace) -> int:
+    from standards_core.ci import ports
+
+    rc = _ports(args)
+    try:
+        numbers = [int(n) for n in args.pulls.split()]
+    except ValueError as e:
+        raise ConfigError(f"--pulls {args.pulls!r}: give pull request numbers") from e
+    ports.finish(
+        args.product,
+        _repo(args),
+        numbers,
+        auto_merge=rc.cfg[ports.MODULE]["auto-merge"],
+        gates=rc.gates,
+        merge_method=args.merge_method,
+    )
+    return CLEAN
+
+
+def run_port_status(args: argparse.Namespace) -> int:
+    from standards_core.ci import output, ports
+
+    rc = _ports(args)
+    state = ports.status(
+        args.product,
+        _repo(args),
+        args.head_branch,
+        auto_merge=rc.cfg[ports.MODULE]["auto-merge"],
+        gates=rc.gates,
+        merge_method=args.merge_method,
+    )
+    print(f"{args.head_branch}: {state}")
+    output(state=state)
     return CLEAN
 
 
@@ -872,6 +949,55 @@ def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
     )
     _context_arg(s, "with --dispatch-ci, as dispatch-ci")
     s.add("--limit", "the most PRs to act on in one run", type=int, default=10)
+    steps.append(s)
+
+    s = step(
+        "port-plan",
+        "the branches a merged PR is carried to, and why others are left out",
+        run_port_plan,
+    )
+    s.add("--repo", "<owner>/<repo> (default: $GITHUB_REPOSITORY)", default="")
+    s.add("--pr", "the merged pull request's number", type=int, required=True)
+    s.add(
+        "--again",
+        "port again where an earlier port was closed or merged",
+        action="store_true",
+    )
+    s.add(
+        "--file-issues",
+        "file an issue for each unit a target does not have",
+        action="store_true",
+    )
+    steps.append(s)
+
+    s = step(
+        "port-finish",
+        "label the conflicted ports, turn auto-merge on for the clean ones",
+        run_port_finish,
+    )
+    s.add("--repo", "<owner>/<repo> (default: $GITHUB_REPOSITORY)", default="")
+    s.add("--pulls", "the ports just opened, space-separated numbers", required=True)
+    s.add(
+        "--merge-method",
+        "how auto-merge merges",
+        default="squash",
+        choices=("squash", "merge", "rebase"),
+    )
+    steps.append(s)
+
+    s = step(
+        "port-status",
+        "label a port whose gates failed; auto-merge one whose gates are green",
+        run_port_status,
+    )
+    s.add("--repo", "<owner>/<repo> (default: $GITHUB_REPOSITORY)", default="")
+    s.add("--head-branch", "the port's branch, port/<target>/<number>", required=True)
+    s.add(
+        "--merge-method",
+        "how auto-merge merges",
+        default="squash",
+        choices=("squash", "merge", "rebase"),
+    )
     steps.append(s)
 
     s = step(

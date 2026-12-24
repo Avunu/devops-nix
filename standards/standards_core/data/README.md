@@ -12,6 +12,7 @@ product replaces any of these by shipping a file at the same relative path
 | `repo-policy/repo-settings.json` | repository settings `repo apply` writes | 8 |
 | `repo-policy/rulesets/*.json` | the integration, provisional integration, release-branch and tags rulesets | 8 |
 | `manifest.d/claude-code.json`, `templates/claude-code/prek-pre-commit.sh` | the optional core module `claude-code` (DESIGN §4.2, §16.C) | 16.C |
+| `manifest.d/ports.json`, `templates/ports/port/SKILL.md` | the optional core module `ports` (DESIGN §4.2, §8.6) | 8.6 |
 
 The core ships no profiles, and manifest fragments and templates only for the optional core modules: each is
 read only for a product that opts into its module (`Modules.core_optional`). Everything else is product data.

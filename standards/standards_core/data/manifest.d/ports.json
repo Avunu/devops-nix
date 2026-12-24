@@ -1,0 +1,12 @@
+{
+  "$comment": "The optional core module ports (DESIGN §8.6), loaded only for a product that opts into it (Modules.core_optional): the port skill. The workflow that runs `ci port-plan`, `port-finish` and `port-status` is the product's own.",
+  "entries": [
+    {
+      "path": ".claude/skills/port/SKILL.md",
+      "template": "ports/port/SKILL.md",
+      "strategy": "whole",
+      "module": "ports",
+      "header": "none"
+    }
+  ]
+}
