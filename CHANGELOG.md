@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.23.0](https://github.com/Avunu/nix-devops/compare/v1.22.0...v1.23.0) (2026-12-24)
+
+
+### Features
+
+* **ci:** add the clear-runner and setup-nix actions ([#165](https://github.com/Avunu/nix-devops/issues/165)) ([519c921](https://github.com/Avunu/nix-devops/commit/519c921138dd60ba28932c8ad4123aed81cb9d38))
+
 ## [1.22.0](https://github.com/Avunu/nix-devops/compare/v1.21.0...v1.22.0) (2026-12-23)
 
 
