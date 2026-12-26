@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.25.0](https://github.com/Avunu/nix-devops/compare/v1.24.0...v1.25.0) (2026-12-26)
+
+
+### Features
+
+* **standards:** cover an app's maintenance branches in repo commands ([#175](https://github.com/Avunu/nix-devops/issues/175)) ([16cfbc0](https://github.com/Avunu/nix-devops/commit/16cfbc017098f776f50d44580c10e389d78a2235))
+
+
+### Bug Fixes
+
+* **deps:** bump pyyaml from 6.0.4 to 6.0.5 in /standards in the uv group ([#172](https://github.com/Avunu/nix-devops/issues/172)) ([7233de8](https://github.com/Avunu/nix-devops/commit/7233de8258ed712a091e71b5debf0639ee368de4))
+* **deps:** bump the github-actions group across 1 directory with 2 updates ([#173](https://github.com/Avunu/nix-devops/issues/173)) ([c70f0ee](https://github.com/Avunu/nix-devops/commit/c70f0ee284ab4cc314cc3db60ff94367ee69d787))
+
 ## [1.24.0](https://github.com/Avunu/nix-devops/compare/v1.23.0...v1.24.0) (2026-12-24)
 
 
