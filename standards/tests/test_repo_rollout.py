@@ -429,6 +429,28 @@ class TestIntegrationMerges(OriginCase):
             self.work.merge()
         self.assertEqual(self.foreign(), [])
 
+    def test_the_rollout_workflow_asks_the_same(self):
+        """``ci rollout-authors``: one name per line, nothing for a clean merge."""
+
+        def authors() -> list[str]:
+            args = ("--head", HEAD, "--integration", "develop", "--bot", BOT)
+            code, out, err = run_cli(
+                ROLLOUT_STUB,
+                "ci",
+                "rollout-authors",
+                "--worktree",
+                str(self.clone),
+                *args,
+            )
+            self.assertEqual(code, 0, err)
+            return out.splitlines()
+
+        self.advance_develop(1)
+        self.work.merge()
+        self.assertEqual(authors(), [])
+        self.work.commit(HEAD, "hand.txt", "hand\n", "Human", "fix: by hand")
+        self.assertEqual(authors(), ["Human"])
+
     def test_a_merge_with_a_conflict_resolved_is_foreign(self):
         self.work.commit("develop", "fix.txt", "develop's\n", "Dev", "fix: develop")
         self.work.merge(resolve="resolved\n")

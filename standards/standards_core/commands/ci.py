@@ -32,6 +32,7 @@ step                    prints                                      ``$GITHUB_OU
 patch``                 ``reject`` | ``noop``, and why              ``tree_id``,
                                                                     ``patch_sha256``
 ``rollout-contract``    the rollout contract number (``1``)         —
+``rollout-authors``     each other author of a rollout's branch     —
 ======================  ==========================================  =====================
 
 ``apply-relock-patch`` is relock-push's check of relock-plan's patch: it refuses a
@@ -49,6 +50,10 @@ patch ``repo rollout --emit-patch`` planned against the base checkout (``--workt
 and the tag's own render, and writes the decision document to ``--out``; it exits 0
 with any decision (``standards_core.ci.rolloutpatch``). ``rollout-contract`` prints
 the contract number the engine's rollout workflow checks a tag's tools for.
+``rollout-authors`` prints who else committed to a rollout's branch, one name per line,
+in a clone (``--worktree``) with its full history: the workflow leaves
+the branch alone when it prints any. A clean merge of the integration branch is no
+one's (``repo.rollout.foreign_commits``).
 
 ``--set KEY=JSON`` (repeatable) overrides a dotted configuration key for the step;
 ``--param KEY=JSON`` (repeatable) gives a decision-table parameter, a JSON list of
@@ -566,6 +571,19 @@ def run_rollout_contract(args: argparse.Namespace) -> int:
     from standards_core.ci import rolloutpatch
 
     print(rolloutpatch.CONTRACT)
+    return CLEAN
+
+
+def run_rollout_authors(args: argparse.Namespace) -> int:
+    from standards_core.commands.repo import rollout
+
+    root, integration = Path(args.worktree), args.integration
+    refs = f"+refs/heads/{integration}:refs/remotes/origin/{integration}"
+    rollout.sh(rollout.git_safe("fetch", "-q", "origin", refs), root)
+    for name in rollout.foreign_commits(
+        args.product, root, args.head, integration, "", args.bot
+    ):
+        print(name)
     return CLEAN
 
 
@@ -1106,6 +1124,17 @@ def register(subparsers: argparse._SubParsersAction, product: Product) -> None:
         f"the rollout contract this {product.identity.distribution} implements",
         run_rollout_contract,
     )
+    steps.append(s)
+
+    s = step(
+        "rollout-authors",
+        "who else committed to a rollout's branch, one name per line",
+        run_rollout_authors,
+    )
+    s.add("--worktree", "a clone of the consumer, with its history", required=True)
+    s.add("--head", "the rollout's branch", required=True)
+    s.add("--integration", "the integration branch it targets", required=True)
+    s.add("--bot", "the login the rollout commits as", required=True)
     steps.append(s)
 
     names = [s.name for s in steps]

@@ -1737,6 +1737,7 @@ after its `after` step (extra steps after the same step keep their order; `""` p
 | `drift` | — | |
 | `verify-rollout-patch` | `decision`, `tree_id`, `patch_sha256` | **new** (§16.B): the publish side of a release-driven rollout. `--repo`, `--base-sha`, `--tag`, `--tag-sha`, `--patch`, `--worktree`, `--out` (all required) and `--engine-lock FILE` (the engine's own `flake.lock` at the tag; default: read from GitHub). Writes the decision document (`decision` `publish`/`needs-review`/`reject`/`noop`, `reasons`, `patch_sha256`, `tree_id`, `branch`, `title`, `body`, `merge_method`, `automerge`, `legacy_prs`) to `--out` and exits 0 with any decision |
 | `rollout-contract` | — | **new**: prints the contract number, `1` |
+| `rollout-authors` | — | **new**: `--worktree`, `--head`, `--integration`, `--bot` (all required). Prints `rollout.foreign_commits`' names, one per line, so that a rollout workflow and `repo rollout` pause for the same commits |
 
 **Exit codes:** 0; 1 when a refusal or guard fails; 2 for a bad argument; 3 for GitHub or git.
 
