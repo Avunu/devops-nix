@@ -7,7 +7,9 @@ repository has, compares it with ``common.repo_policy``'s rendering and writes o
 differs: ``PATCH /repos/{r}``, ``PUT …/actions/permissions/workflow``, the
 vulnerability-alert and automated-security-fix switches, the labels, and the rulesets
 matched by name (``PUT`` when one differs, ``POST`` when it is missing; unknown ones are
-listed, never deleted). ``--dry-run`` reads but never writes, and prints a JSON diff per
+listed, never deleted). A repository with an integration branch per supported version
+(``targets.lines``) gets the rulesets of each, once per name; its settings are the main
+one's. ``--dry-run`` reads but never writes, and prints a JSON diff per
 repository.
 
 Exit codes: 0 applied or already matching; 1 some repository failed (the rest
@@ -419,6 +421,17 @@ def apply_one(
             )
         apply_settings(out, r, policy, args.dry_run)
     if not args.settings_only:
+        for branch in targets.lines(product, r, entry)[1:]:
+            line = targets.load(
+                product, r, targets.on_line(entry, branch), fleet, args.profile
+            )
+            further = plan_policy(
+                product, line, args.phase, documentation_url(product, line)
+            )
+            names = {rs["name"] for rs in policy.rulesets}
+            policy.rulesets += [
+                rs for rs in further.rulesets if rs["name"] not in names
+            ]
         info = github.get(f"repos/{r}") or {}
         private = bool(info.get("private") or entry.get("private"))
         label = repo_policy.values(product, t.cfg, t.modules, t.gates)["release_label"]

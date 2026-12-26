@@ -889,7 +889,8 @@ class EmitCase(RolloutCase):
             return ""
         args = cmd[1 + len(rollout._GIT_SAFE) :]
         if args[:1] == ["fetch"]:
-            git(cwd, "update-ref", "refs/remotes/origin/develop", "develop")
+            branch = args[-1].rpartition("/")[2]
+            git(cwd, "update-ref", f"refs/remotes/origin/{branch}", branch)
             return ""
         try:
             return git(cwd, *args)
@@ -996,6 +997,35 @@ class TestEmitPatch(EmitCase):
         self.assertEqual(code, 1)
         self.assertIn(f"--base {self.base[:12]} is not on develop", err)
 
+    def test_a_further_version_s_branch(self):
+        """``--integration``: a branch that names itself, not the default branch's."""
+        git(self.root, "checkout", "-q", "-b", "next")
+        config = self.root / "pyproject.toml"
+        table = "[tool.stub-nix]\n"
+        text = config.read_text()
+        self.assertEqual(text.count(table), 1)
+        named = f'{table}integration-branch = "next"\n'
+        config.write_text(text.replace(table, named))
+        git(self.root, "commit", "-q", "-am", "next")
+        self.base = git(self.root, "rev-parse", "HEAD").strip()
+        git(self.root, "checkout", "-q", "develop")
+        code, _, err = self.emit("--tag-sha", TS)
+        self.assertEqual(code, 1)
+        self.assertIn("is not on develop", err)
+        code, _, err = self.emit("--tag-sha", TS, "--integration", "next")
+        self.assertEqual(code, 0, err)
+        meta = self.meta()
+        self.assertEqual(
+            (meta["integration"], meta["base_sha"], meta["state"]),
+            ("next", self.base, "patch"),
+        )
+
+    def test_a_branch_that_does_not_name_itself_is_refused(self):
+        git(self.root, "branch", "release")
+        code, _, err = self.emit("--tag-sha", TS, "--integration", "release")
+        self.assertEqual(code, 1)
+        self.assertIn("the integration branch is develop, not release", err)
+
     def test_the_product_prepares_the_clone_first(self):
         def prepare(root, rc, write):
             self.prepared.append(write)
@@ -1026,6 +1056,8 @@ class TestEmitPatchArguments(RolloutCase):
             [*to, "--emit-patch", "d", *base, "--profile-to", "latest"],
             [*to, "--tag-sha", REV],
             [*to, "--emit-patch", "d", *base, "--tag-sha", "x"],
+            [*to, "--integration", "next"],
+            [*to, "--emit-patch", "d", *base, "--integration", "a b"],
         ):
             with self.subTest(argv=argv):
                 code, _, err = run_cli(STUB, "repo", "rollout", *argv)

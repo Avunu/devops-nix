@@ -80,6 +80,11 @@ def kit_bundle(root: Path, table: str = "", *, in_kit: bool = False) -> Path:
     return root
 
 
+def maintained(*branches: str):
+    """The stub has no ``maintenance-branches``: every checkout names ``branches``."""
+    return mock.patch.object(targets, "maintenance", return_value=list(branches))
+
+
 class RepoCase(unittest.TestCase):
     """``self.gh`` is the fake GitHub; ``self.clones`` maps ``(repo, branch)`` to a
     directory ``targets.clone`` returns (``branch`` None: the default branch).

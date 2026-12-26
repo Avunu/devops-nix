@@ -45,7 +45,8 @@ it stays off. A repository whose ``profile`` is a built-in is skipped by
 
 ``--emit-patch DIR`` (with one ``--repo``, ``--to`` and ``--base <sha>``) is the plan
 job of an engine's release-driven rollout workflow: it checks out exactly ``--base``,
-which must be on the integration branch, runs the commands above (``nix`` with no
+which must be on the integration branch (``--integration``, for a repository with one
+per version: it must name itself there), runs the commands above (``nix`` with no
 token, key or ``gh`` login in its environment, and git with no hook of the clone),
 stages everything and writes ``DIR/patch`` (``git diff --cached --binary --full-index
 <base>``) and ``DIR/meta.json`` (``repo``, ``integration``, ``base_sha``, ``tag``,
@@ -97,6 +98,7 @@ if TYPE_CHECKING:
 
 _VERSION = re.compile(r"^v\d+\.\d+\.\d+$")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
+_BRANCH = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._/-]*")
 _BOT = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*\[bot\]")
 _HEADER = re.compile(r"^\s*\[")
 
@@ -286,7 +288,7 @@ def emit_patch(product: Product, r: str, args: argparse.Namespace) -> str:
         rc = repoconfig.load(product, root)
     except ConfigError as e:
         raise ConfigError(f"{r}: no {table} on its default branch: {e}") from e
-    integration = rc.integration
+    integration = args.integration or rc.integration
     remote = f"refs/remotes/origin/{integration}"
     sh(git_safe("fetch", "-q", "origin", f"+refs/heads/{integration}:{remote}"), root)
     try:
@@ -703,6 +705,13 @@ def run(args: argparse.Namespace) -> int:
             raise ConfigError(
                 "--emit-patch takes one --repo, and no --profile-to, --all or --dry-run"
             )
+    if args.integration and (
+        not args.emit_patch or not _BRANCH.fullmatch(args.integration)
+    ):
+        raise ConfigError(
+            "--integration takes a branch name, with --emit-patch: not"
+            f" {args.integration!r}"
+        )
     if args.tag_sha and (not args.emit_patch or not _SHA.match(args.tag_sha)):
         raise ConfigError(
             f"--tag-sha takes a full commit SHA, with --emit-patch: not {args.tag_sha!r}"
@@ -775,6 +784,12 @@ def register(sub: argparse._SubParsersAction, product: Product) -> None:
     )
     add(
         "--base", "with --emit-patch: the integration head to start from", metavar="SHA"
+    )
+    add(
+        "--integration",
+        "with --emit-patch: the integration branch --base is on, for a repository with"
+        " one per version (default: the one its default branch names)",
+        metavar="BRANCH",
     )
     add(
         "--tag-sha",

@@ -97,13 +97,29 @@ def entry_integration(entry: dict) -> str:
     return str(branches[0]) if branches else ""
 
 
+def maintenance(rc: RepoConfig) -> list[str]:
+    """The further integration branches a checkout names: ``maintenance-branches``, for
+    a product that has the key."""
+    return [str(b) for b in rc.resolved.cfg.get("maintenance-branches") or []]
+
+
 def lines(product: Product, repo: str, entry: dict) -> list[str]:
     """The listed ``branches`` that take pull requests, one per supported version (18.0
     and 19.0, say), the entry's own integration branch first: those whose checkout names
-    itself as its ``integration-branch``. A listed release branch does not. ``[]`` where
-    the integration branch is all there is to look at: the entry lists one branch or
-    none, or that branch has not opted in."""
+    itself as its ``integration-branch``. A listed release branch does not. An entry
+    that lists none has its integration branch and that checkout's
+    ``maintenance-branches`` (a product's key: develop and version-16-hotfix, say).
+    ``[]`` where the integration branch is all there is to look at: one branch or none
+    is listed, or the integration branch has not opted in."""
     listed = [str(b) for b in entry.get("branches") or []]
+    own = entry_integration(entry)
+    if not listed:
+        root = clone(product, repo, own or None)
+        if root is None or not opted_in(product, root):
+            return []
+        rc = repoconfig.load(product, root)
+        own = own or rc.integration
+        listed = [own, *maintenance(rc)]
     if len(listed) < 2:
         return []
     found = []
@@ -113,7 +129,6 @@ def lines(product: Product, repo: str, entry: dict) -> list[str]:
             continue
         if repoconfig.load(product, root).integration == branch:
             found.append(branch)
-    own = entry_integration(entry)
     return sorted(found, key=lambda b: b != own) if own in found else []
 
 
