@@ -1038,6 +1038,15 @@ class TestLockHandlers(unittest.TestCase):
         item = engine.Item("web/package-lock.json", "seed", None, None)
         self.assertEqual(npm.lock_argv(None, item, []), [*base, "--prefix", "web"])
 
+    def test_pnpm_lock(self):
+        pnpm = handlers.PnpmLockHandler()
+        base = ["pnpm", "install", "--lockfile-only", "--ignore-scripts"]
+        base += ["--no-frozen-lockfile"]
+        item = engine.Item("pnpm-lock.yaml", "seed", None, None)
+        self.assertEqual(pnpm.lock_argv(None, item, []), base)
+        item = engine.Item("web/pnpm-lock.yaml", "seed", None, None)
+        self.assertEqual(pnpm.lock_argv(None, item, []), [*base, "--dir", "web"])
+
     def test_blame_problems(self):
         git(self.root, "init", "-q")
         git(self.root, "commit", "-q", "--allow-empty", "-m", "one")
