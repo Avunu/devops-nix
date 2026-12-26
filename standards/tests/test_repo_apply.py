@@ -8,7 +8,14 @@ from pathlib import Path
 from unittest import mock
 
 from support import STUB, run_cli
-from support.repos import ONLY_LINT_TEST, REPO_POLICY_ON, R, RepoCase, write_unit
+from support.repos import (
+    ONLY_LINT_TEST,
+    REPO_POLICY_ON,
+    R,
+    RepoCase,
+    maintained,
+    write_unit,
+)
 
 from standards_core.commands.repo import apply, targets
 
@@ -87,6 +94,21 @@ class TestRepoApply(RepoCase):
         calls = [c["call"] for c in json.loads(out)["changes"]]
         self.assertIn(f"PATCH repos/{R}", calls)
         self.assertEqual(calls.count(f"POST repos/{R}/rulesets"), 3)
+
+    def test_every_version_s_branch_gets_its_rulesets(self):
+        """Settings from the main branch, and each branch's rulesets once per name."""
+        self.clones[(R, "develop")] = self.unit()
+        self.clones[(R, "next")] = write_unit(
+            self.tmp / "next", REPO_POLICY_ON, integration="next"
+        )
+        routes = matching_routes(self.policy())
+        routes[("GET", f"repos/{R}/rulesets")] = []
+        self.gh.routes.update(routes)
+        with maintained("next"):
+            code, _, err = run_cli(STUB, "repo", "apply", R)
+        self.assertEqual(code, 0, err)
+        posted = [b["name"] for _m, _e, b in self.gh.writes()]
+        self.assertEqual((posted[0], posted[-1], len(posted)), ("develop", "next", 4))
 
     def test_a_differing_ruleset_is_put_and_unknown_ones_listed(self):
         self.unit()

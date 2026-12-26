@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from support import KIT, STUB, run_cli
-from support.repos import K, R, RepoCase, kit_bundle, write_unit
+from support.repos import K, R, RepoCase, kit_bundle, maintained, write_unit
 
 from standards_core.commands.repo import targets
 from standards_core.common.report import ConfigError, EnvError
@@ -95,8 +95,21 @@ class TestTargets(RepoCase):
 
     def test_one_listed_branch_needs_no_look(self):
         self.assertEqual(targets.lines(STUB, R, {"branches": ["develop"]}), [])
-        self.assertEqual(targets.lines(STUB, R, {}), [])
         self.assertEqual(self.cloned, [])
+
+    def test_without_listed_branches_the_checkout_names_them(self):
+        """A product's ``maintenance-branches``, read from the integration branch."""
+        self.clones[(R, None)] = write_unit(self.tmp / "main")
+        self.assertEqual(targets.lines(STUB, R, {}), [])
+        self.clones[(R, "develop")] = write_unit(self.tmp / "develop")
+        for branch, integration in (("v3-hotfix", "v3-hotfix"), ("v2", "develop")):
+            self.clones[(R, branch)] = write_unit(
+                self.tmp / branch, integration=integration
+            )
+        with maintained("v3-hotfix", "v2", "gone"):
+            self.assertEqual(targets.lines(STUB, R, {}), ["develop", "v3-hotfix"])
+            # The entry's own list wins.
+            self.assertEqual(targets.lines(STUB, R, {"branches": ["develop"]}), [])
 
     def test_an_uncloneable_target_is_exit_3(self):
         with self.assertRaises(EnvError):

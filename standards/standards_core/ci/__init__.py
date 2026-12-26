@@ -51,6 +51,7 @@ CORE_STEPS: tuple[str, ...] = (
     "drift",
     "verify-rollout-patch",
     "rollout-contract",
+    "rollout-authors",
 )
 
 # The labels the core's steps apply: name → (color, description, module); "" = always.

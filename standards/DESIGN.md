@@ -1592,10 +1592,12 @@ on GitHub.
 
 **Several versions.** A repository that supports two versions has an integration branch for each (18.0 and 19.0,
 say) and lists both in `branches`. `lines(product, repo, entry)` gives the listed branches whose own checkout names
-itself as its `integration-branch`, the main one first, so a listed release branch is not one. `repo audit` gives each
+itself as its `integration-branch`, the main one first, so a listed release branch is not one. An entry that lists no
+branches has the main one and that checkout's `maintenance-branches`, a product's key. `repo audit` gives each
 a scorecard (`<repo> (<branch>)`, where A1 is n/a), and `repo rollout` a pull request on
-`standards/<branch>/<engine.flake_input>`; the main one keeps its names. `repo apply` still runs once per repository,
-and `--emit-patch` plans the main one only.
+`standards/<branch>/<engine.flake_input>`; the main one keeps its names. `repo apply` runs once per repository, with
+the main one's settings and every one's rulesets, once per name; `--emit-patch` plans the main one, or the one
+`--integration` names.
 
 `repo targets [--repo …] [--all --fleet F] [--format json|text]` is **new**. It prints, per target,
 `{repo, branches, integration, opted_in, profile, private}`. This is the matrix source for the fleet-audit action.
@@ -1735,6 +1737,7 @@ after its `after` step (extra steps after the same step keep their order; `""` p
 | `drift` | — | |
 | `verify-rollout-patch` | `decision`, `tree_id`, `patch_sha256` | **new** (§16.B): the publish side of a release-driven rollout. `--repo`, `--base-sha`, `--tag`, `--tag-sha`, `--patch`, `--worktree`, `--out` (all required) and `--engine-lock FILE` (the engine's own `flake.lock` at the tag; default: read from GitHub). Writes the decision document (`decision` `publish`/`needs-review`/`reject`/`noop`, `reasons`, `patch_sha256`, `tree_id`, `branch`, `title`, `body`, `merge_method`, `automerge`, `legacy_prs`) to `--out` and exits 0 with any decision |
 | `rollout-contract` | — | **new**: prints the contract number, `1` |
+| `rollout-authors` | — | **new**: `--worktree`, `--head`, `--integration`, `--bot` (all required). Prints `rollout.foreign_commits`' names, one per line, so that a rollout workflow and `repo rollout` pause for the same commits |
 
 **Exit codes:** 0; 1 when a refusal or guard fails; 2 for a bad argument; 3 for GitHub or git.
 
@@ -3313,7 +3316,7 @@ flag, `--frappe-nix-lock`, is `--engine-lock`, and frappe-nix maps it with `ci.a
 (`"--frappe-nix-lock": "--engine-lock"`). The PR body names the engine, `identity.sync_command` and
 `identity.cli` instead of frappe's fixed text.
 
-**G11: `repo rollout --emit-patch DIR --base SHA [--tag-sha SHA]`**, the rollout workflow's plan job. With one
+**G11: `repo rollout --emit-patch DIR --base SHA [--integration BRANCH] [--tag-sha SHA]`**, the rollout workflow's plan job. With one
 `--repo` and `--to` (no `--profile-to`, `--all` or `--dry-run`; else exit 2), it clones the repository, requires
 `--base` to be on the integration branch (`git merge-base --is-ancestor` after fetching it) and the integration
 branch at `--base` to be the same, checks `--base` out detached, runs `sync.rollout_prepare(root, rc, True)` and the
