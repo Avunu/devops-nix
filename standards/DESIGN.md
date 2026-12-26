@@ -995,6 +995,7 @@ of that branch. A product handler subclasses one and overrides methods.
 | `SeedHandler` (`seed`) | write when missing; then `validate`. Retract: a notice on the run that turns the module off. With `command`: missing → drift with the command; a floors shortfall → drift |
 | `UvLockHandler(packages=None)` (`uv-lock`) | seed + command. `lock_argv` = `["uv","lock","--project",dir]` plus `--upgrade-package` for each shortfall of `ctx.floors[entry.floors]`. `packages: Callable[[NS], Collection[str]] \| None` filters the floors to the packages the project declares; `None` = no filter. The core reads no product context key: frappe registers `UvLockHandler(packages=lambda ctx: ctx.tools_deps)` (frappe `uv_floors`) |
 | `NpmLockHandler` (`npm-lock`) | **new**: seed + command. `lock_argv` = `["npm","install","--package-lock-only","--ignore-scripts","--no-audit","--no-fund"]` in the lock's directory. Runs when the lock is missing or a `relock_when` path was written |
+| `PnpmLockHandler` (`pnpm-lock`) | seed + command. `lock_argv` = `["pnpm","install","--lockfile-only","--ignore-scripts","--no-frozen-lockfile"]` in the lock's directory (`--dir`). Runs as `npm-lock` does |
 | `BlameIgnoreRevsHandler` (`blame-ignore-revs`) | seed + `validate` (frappe `blame_problems`) |
 | `TomlMergeHandler(groups: TomlGroups)` (instantiated per product) | §5.3 |
 | `JsoncMergeHandler` (`jsonc-merge`) | §5.5 |

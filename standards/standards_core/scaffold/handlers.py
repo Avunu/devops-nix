@@ -557,6 +557,27 @@ class NpmLockHandler(SeedHandler):
         return argv if directory == "." else [*argv, "--prefix", directory]
 
 
+class PnpmLockHandler(SeedHandler):
+    """``pnpm-lock``: a ``pnpm-lock.yaml`` made by ``pnpm install --lockfile-only`` in the
+    lock's directory. ``--no-frozen-lockfile`` because pnpm freezes the lock in CI, where
+    the scheduled relock runs."""
+
+    name = "pnpm-lock"
+
+    def lock_argv(
+        self, plan: Plan, item: Item, touched: Sequence[str]
+    ) -> list[str] | None:
+        argv = [
+            "pnpm",
+            "install",
+            "--lockfile-only",
+            "--ignore-scripts",
+            "--no-frozen-lockfile",
+        ]
+        directory = _lock_dir(item.path)
+        return argv if directory == "." else [*argv, "--dir", directory]
+
+
 class BlameIgnoreRevsHandler(SeedHandler):
     """``blame-ignore-revs``: a seed whose lines must each name a reachable commit."""
 
@@ -598,6 +619,7 @@ def core_handlers() -> dict[str, Handler]:
         "seed": SeedHandler(),
         "uv-lock": UvLockHandler(),
         "npm-lock": NpmLockHandler(),
+        "pnpm-lock": PnpmLockHandler(),
         "blame-ignore-revs": BlameIgnoreRevsHandler(),
         "toml-merge": _Unserved("toml-merge", groups.format(s="toml-merge")),
         "json-merge": _Unserved("json-merge", groups.format(s="json-merge")),

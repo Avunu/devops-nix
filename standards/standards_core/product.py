@@ -80,6 +80,7 @@ CORE_HANDLERS: tuple[str, ...] = (
     "seed",
     "uv-lock",
     "npm-lock",
+    "pnpm-lock",
     "blame-ignore-revs",
     "toml-merge",
     "json-merge",
