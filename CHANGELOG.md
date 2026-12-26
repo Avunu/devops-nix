@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.26.0](https://github.com/Avunu/nix-devops/compare/v1.25.0...v1.26.0) (2026-12-26)
+
+
+### Features
+
+* **standards:** add a pnpm-lock handler ([#176](https://github.com/Avunu/nix-devops/issues/176)) ([a2a4021](https://github.com/Avunu/nix-devops/commit/a2a4021ea6d44549d0b98899c5c63dc0b1aa9dd1))
+
 ## [1.25.0](https://github.com/Avunu/nix-devops/compare/v1.24.0...v1.25.0) (2026-12-26)
 
 
